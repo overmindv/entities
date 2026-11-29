@@ -3,13 +3,16 @@ package repository
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
-	"github.com/go-jet/jet/v2/postgres"
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	db "github.com/overmindv/entities/internal/adapter/postgres"
+	"github.com/overmindv/entities/internal/adapter/postgres/generated/enum"
+	"github.com/overmindv/entities/internal/adapter/postgres/generated/table"
+	"github.com/overmindv/entities/internal/adapter/postgres/generated/view"
 	"github.com/overmindv/entities/internal/apperror"
 	"github.com/overmindv/entities/internal/domain"
 	"github.com/samber/lo"
@@ -35,12 +38,69 @@ func (r *Postgres) PublicReads() *Postgres {
 	}
 }
 
-func (r *Postgres) readTable(name string) string {
+var (
+	universities  = table.Universities.FromSchema("")
+	programs      = table.Programs.FromSchema("")
+	courses       = table.Courses.FromSchema("")
+	topics        = table.Topics.FromSchema("")
+	prerequisites = table.TopicPrerequisites.FromSchema("")
+
+	// Представления повторяют колонки каталога. Общий псевдоним сохраняет порядок Scan.
+	publicUniversities = view.CatalogPublicUniversities.FromSchema("").AS(universities.TableName())
+	publicPrograms     = view.CatalogPublicPrograms.FromSchema("").AS(programs.TableName())
+	publicCourses      = view.CatalogPublicCourses.FromSchema("").AS(courses.TableName())
+	publicTopics       = view.CatalogPublicTopics.FromSchema("").AS(topics.TableName())
+)
+
+const aggregateUniversity = "university"
+
+func (r *Postgres) catalogRead(base, public pg.Table) pg.Table {
 	if r.publicReads {
-		return "catalog_public_" + name
+		return public
 	}
 
-	return name
+	return base
+}
+
+func catalogFilter(deleted pg.ColumnTimestampz, status, name pg.ColumnString, options domain.ListOptions) pg.BoolExpression {
+	condition := deleted.IS_NULL()
+	if options.Status != "" {
+		condition = condition.AND(pg.CAST(status).AS_TEXT().EQ(pg.Text(options.Status)))
+	}
+	if options.Search != "" {
+		condition = condition.AND(catalogSearch(name, options.Search))
+	}
+
+	return condition
+}
+
+func catalogSearch(column pg.ColumnString, search string) pg.BoolExpression {
+	return pg.BoolExp(pg.BinaryOperator(column, pg.Text("%"+search+"%"), "ILIKE"))
+}
+
+func catalogPage(query pg.SelectStatement, options domain.ListOptions) pg.SelectStatement {
+	return query.OFFSET(int64(options.Offset)).FETCH_FIRST(pg.Int(int64(options.Limit))).ROWS_ONLY()
+}
+
+func universityColumns(t *table.UniversitiesTable) pg.ColumnList {
+	return pg.ColumnList{t.ID, t.Name, t.ShortName, t.City, t.Country, t.WebsiteURL, t.LogoFileID, t.Status,
+		t.CreatedBy, t.UpdatedBy, t.CreatedAt, t.UpdatedAt, t.DeletedAt}
+}
+
+func programColumns(t *table.ProgramsTable) pg.ColumnList {
+	return pg.ColumnList{t.ID, t.UniversityID, t.Name, t.ShortName, t.Faculty, t.DegreeLevel, t.StartYear, t.Status,
+		t.CreatedBy, t.UpdatedBy, t.CreatedAt, t.UpdatedAt, t.DeletedAt}
+}
+
+func courseColumns(t *table.CoursesTable) pg.ColumnList {
+	return pg.ColumnList{t.ID, t.ProgramID, t.Name, t.Slug, t.Description, t.Semester, t.YearNumber, t.Status,
+		t.CreatedBy, t.UpdatedBy, t.CreatedAt, t.UpdatedAt, t.DeletedAt}
+}
+
+func topicColumns(t *table.TopicsTable) pg.ColumnList {
+	return pg.ColumnList{t.ID, t.CourseID, t.ParentTopicID, t.Title, t.Slug, t.Description, t.OrderIndex,
+		t.Difficulty, t.Status, t.CreatedBy, t.UpdatedBy, t.CreatedAt, t.UpdatedAt, t.DeletedAt,
+		t.EstimatedStudyMinutes, t.LearningOutcomes}
 }
 
 // Ping проверяет доступность PostgreSQL.
@@ -51,11 +111,12 @@ func (r *Postgres) Ping(ctx context.Context) error {
 // CreateUniversity создаёт университет и outbox event.
 func (r *Postgres) CreateUniversity(ctx context.Context, item domain.University) (domain.University, error) {
 	return writeCatalog(ctx, r.pool, func(tx pgx.Tx) (domain.University, error) {
-		row := tx.QueryRow(ctx, `
-	        INSERT INTO universities (name, short_name, city, country, website_url, logo_file_id, status, created_by, updated_by)
-	        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
-	        RETURNING id, name, short_name, city, country, website_url, logo_file_id, status, created_by, updated_by, created_at, updated_at, deleted_at`,
-			item.Name, item.ShortName, item.City, item.Country, item.WebsiteURL, item.LogoFileID, item.Status, item.CreatedBy)
+		t := universities
+		statement := t.INSERT(t.Name, t.ShortName, t.City, t.Country, t.WebsiteURL, t.LogoFileID, t.Status, t.CreatedBy, t.UpdatedBy).
+			VALUES(item.Name, item.ShortName, item.City, item.Country, item.WebsiteURL, item.LogoFileID,
+				item.Status, item.CreatedBy, item.CreatedBy).
+			RETURNING(universityColumns(t))
+		row := db.QueryRow(ctx, tx, statement)
 		result, err := scanUniversity(row)
 		if err != nil {
 			return domain.University{}, translateConstraint(err, apperror.UniversityAlreadyExists)
@@ -66,13 +127,16 @@ func (r *Postgres) CreateUniversity(ctx context.Context, item domain.University)
 			}
 		}
 
-		return result, insertCatalogEvent(ctx, tx, "catalog.university.created", "university", result.ID, item.CreatedBy, result)
+		return result, insertCatalogEvent(ctx, tx, "catalog.university.created", aggregateUniversity, result.ID, item.CreatedBy, result)
 	})
 }
 
 // GetUniversity возвращает активный университет по ID.
 func (r *Postgres) GetUniversity(ctx context.Context, id string) (domain.University, error) {
-	row := r.pool.QueryRow(ctx, `SELECT id, name, short_name, city, country, website_url, logo_file_id, status, created_by, updated_by, created_at, updated_at, deleted_at FROM `+r.readTable("universities")+` WHERE id = $1 AND deleted_at IS NULL`, id)
+	t := universities
+	statement := r.catalogRead(t, publicUniversities).SELECT(universityColumns(t)).
+		WHERE(t.ID.EQ(db.UUID(id)).AND(t.DeletedAt.IS_NULL()))
+	row := db.QueryRow(ctx, r.pool, statement)
 	item, err := scanUniversity(row)
 
 	return item, translateNotFound(err, apperror.UniversityNotFound)
@@ -80,44 +144,30 @@ func (r *Postgres) GetUniversity(ctx context.Context, id string) (domain.Univers
 
 func (r *Postgres) UniversityLogoFile(ctx context.Context, id string) (*string, error) {
 	var fileID *string
-	err := r.pool.QueryRow(ctx, `
-		SELECT logo_file_id::text FROM universities WHERE id = $1 AND deleted_at IS NULL`, id).Scan(&fileID)
+	t := universities
+	statement := t.SELECT(pg.CAST(t.LogoFileID).AS_TEXT()).WHERE(t.ID.EQ(db.UUID(id)).AND(t.DeletedAt.IS_NULL()))
+	err := db.QueryRow(ctx, r.pool, statement).Scan(&fileID)
 
 	return fileID, translateNotFound(err, apperror.UniversityNotFound)
 }
 
 // ListUniversities возвращает активные университеты с фильтрацией через Jet query builder.
 func (r *Postgres) ListUniversities(ctx context.Context, options domain.ListOptions) ([]domain.University, error) {
-	id := postgres.StringColumn("id")
-	name := postgres.StringColumn("name")
-	shortName := postgres.StringColumn("short_name")
-	city := postgres.StringColumn("city")
-	country := postgres.StringColumn("country")
-	websiteURL := postgres.StringColumn("website_url")
-	logoFileID := postgres.StringColumn("logo_file_id")
-	status := postgres.StringColumn("status")
-	createdBy := postgres.StringColumn("created_by")
-	updatedBy := postgres.StringColumn("updated_by")
-	createdAt := postgres.TimestampzColumn("created_at")
-	updatedAt := postgres.TimestampzColumn("updated_at")
-	deletedAt := postgres.TimestampzColumn("deleted_at")
-	table := postgres.NewTable("", r.readTable("universities"), "", id, name, shortName, city, country, websiteURL, logoFileID, status, createdBy, updatedBy, createdAt, updatedAt, deletedAt)
-	condition := deletedAt.IS_NULL()
+	t := universities
+	condition := t.DeletedAt.IS_NULL()
 	if options.Status != "" {
-		condition = condition.AND(status.EQ(postgres.String(options.Status)))
+		condition = condition.AND(pg.CAST(t.Status).AS_TEXT().EQ(pg.Text(options.Status)))
 	}
 	if options.Search != "" {
-		pattern := postgres.String("%" + options.Search + "%")
-		condition = condition.AND(postgres.LOWER(name).LIKE(postgres.LOWER(pattern)).OR(postgres.LOWER(shortName).LIKE(postgres.LOWER(pattern))))
+		pattern := pg.LOWER(pg.Text("%" + options.Search + "%"))
+		condition = condition.AND(pg.LOWER(t.Name).LIKE(pattern).OR(pg.LOWER(t.ShortName).LIKE(pattern)))
 	}
-	statement := postgres.SELECT(id, name, shortName, city, country, websiteURL, logoFileID, status, createdBy, updatedBy, createdAt, updatedAt, deletedAt).
-		FROM(table).
+	statement := r.catalogRead(t, publicUniversities).SELECT(universityColumns(t)).
 		WHERE(condition).
-		ORDER_BY(name.ASC(), id.ASC()).
+		ORDER_BY(t.Name.ASC(), t.ID.ASC()).
 		LIMIT(int64(options.Limit)).
 		OFFSET(int64(options.Offset))
-	query, args := statement.Sql()
-	rows, err := r.pool.Query(ctx, query, args...)
+	rows, err := db.Query(ctx, r.pool, statement)
 	if err != nil {
 		return nil, err
 	}
@@ -137,18 +187,19 @@ func (r *Postgres) ListUniversities(ctx context.Context, options domain.ListOpti
 // UpdateUniversity обновляет университет и пишет outbox event.
 func (r *Postgres) UpdateUniversity(ctx context.Context, item domain.University, expectedLogo *string) (domain.University, error) {
 	return writeCatalog(ctx, r.pool, func(tx pgx.Tx) (domain.University, error) {
-		row := tx.QueryRow(ctx, `
-			UPDATE universities
-			SET name=$2, short_name=$3, city=$4, country=$5, website_url=$6, logo_file_id=$7, updated_by=$8, updated_at=now()
-			WHERE id=$1 AND deleted_at IS NULL AND logo_file_id IS NOT DISTINCT FROM $9::uuid
-			RETURNING id, name, short_name, city, country, website_url, logo_file_id, status, created_by,
-			          updated_by, created_at, updated_at, deleted_at`,
-			item.ID, item.Name, item.ShortName, item.City, item.Country, item.WebsiteURL, item.LogoFileID, item.UpdatedBy, expectedLogo)
+		t := universities
+		current := t.ID.EQ(db.UUID(item.ID)).AND(t.DeletedAt.IS_NULL())
+		logoMatches := pg.BoolExp(pg.BinaryOperator(t.LogoFileID, db.UUID(expectedLogo), "IS NOT DISTINCT FROM"))
+		statement := t.UPDATE(t.Name, t.ShortName, t.City, t.Country, t.WebsiteURL, t.LogoFileID, t.UpdatedBy, t.UpdatedAt).
+			SET(item.Name, item.ShortName, item.City, item.Country, item.WebsiteURL, item.LogoFileID, item.UpdatedBy, pg.NOW()).
+			WHERE(current.AND(logoMatches)).
+			RETURNING(universityColumns(t))
+		row := db.QueryRow(ctx, tx, statement)
 		result, err := scanUniversity(row)
 		if errors.Is(err, pgx.ErrNoRows) {
 			var exists bool
-			if readErr := tx.QueryRow(ctx, `
-				SELECT EXISTS (SELECT 1 FROM universities WHERE id = $1 AND deleted_at IS NULL)`, item.ID).Scan(&exists); readErr != nil {
+			check := pg.SELECT(pg.EXISTS(t.SELECT(pg.Int32(1)).WHERE(current)))
+			if readErr := db.QueryRow(ctx, tx, check).Scan(&exists); readErr != nil {
 				return domain.University{}, readErr
 			}
 			if exists {
@@ -164,25 +215,32 @@ func (r *Postgres) UpdateUniversity(ctx context.Context, item domain.University,
 			}
 		}
 
-		return result, insertCatalogEvent(ctx, tx, "catalog.university.updated", "university", result.ID, item.UpdatedBy, result)
+		return result, insertCatalogEvent(ctx, tx, "catalog.university.updated", aggregateUniversity, result.ID, item.UpdatedBy, result)
 	})
 }
 
 // DeleteUniversity выполняет soft delete университета.
 func (r *Postgres) DeleteUniversity(ctx context.Context, id, actorID string) error {
-	return r.softDelete(ctx, "universities", "university", id, actorID)
+	t := universities
+	statement := catalogDelete(t, t.ID, t.UpdatedBy, t.UpdatedAt, t.DeletedAt, id, actorID)
+
+	return r.softDelete(ctx, statement, aggregateUniversity, apperror.UniversityNotFound, id, actorID)
 }
 
 // ChangeUniversityStatus меняет status университета и пишет outbox event.
 func (r *Postgres) ChangeUniversityStatus(ctx context.Context, id string, status domain.Status, actorID string) (domain.University, error) {
 	return writeCatalog(ctx, r.pool, func(tx pgx.Tx) (domain.University, error) {
-		row := tx.QueryRow(ctx, `UPDATE universities SET status=$2, updated_by=$3, updated_at=now() WHERE id=$1 AND deleted_at IS NULL RETURNING id, name, short_name, city, country, website_url, logo_file_id, status, created_by, updated_by, created_at, updated_at, deleted_at`, id, status, actorID)
+		t := universities
+		statement := t.UPDATE(t.Status, t.UpdatedBy, t.UpdatedAt).SET(status, actorID, pg.NOW()).
+			WHERE(t.ID.EQ(db.UUID(id)).AND(t.DeletedAt.IS_NULL())).
+			RETURNING(universityColumns(t))
+		row := db.QueryRow(ctx, tx, statement)
 		result, err := scanUniversity(row)
 		if err != nil {
 			return domain.University{}, translateConstraint(translateNotFound(err, apperror.UniversityNotFound), apperror.UniversityAlreadyExists)
 		}
 
-		return result, insertCatalogEvent(ctx, tx, "catalog.university.updated", "university", id, actorID, result)
+		return result, insertCatalogEvent(ctx, tx, "catalog.university.updated", aggregateUniversity, id, actorID, result)
 	})
 }
 
@@ -199,7 +257,11 @@ func (r *Postgres) CreateProgram(ctx context.Context, item domain.Program) (doma
 	}
 
 	return writeCatalog(ctx, r.pool, func(tx pgx.Tx) (domain.Program, error) {
-		row := tx.QueryRow(ctx, `INSERT INTO programs (university_id,name,short_name,faculty,degree_level,start_year,status,created_by,updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8) RETURNING id,university_id,name,short_name,faculty,degree_level,start_year,status,created_by,updated_by,created_at,updated_at,deleted_at`, item.UniversityID, item.Name, item.ShortName, item.Faculty, item.DegreeLevel, item.StartYear, item.Status, item.CreatedBy)
+		t := programs
+		statement := t.INSERT(t.UniversityID, t.Name, t.ShortName, t.Faculty, t.DegreeLevel, t.StartYear, t.Status, t.CreatedBy, t.UpdatedBy).
+			VALUES(item.UniversityID, item.Name, item.ShortName, item.Faculty, item.DegreeLevel, item.StartYear, item.Status, item.CreatedBy, item.CreatedBy).
+			RETURNING(programColumns(t))
+		row := db.QueryRow(ctx, tx, statement)
 		result, err := scanProgram(row)
 		if err != nil {
 			return domain.Program{}, translateConstraint(err, apperror.ProgramAlreadyExists)
@@ -211,22 +273,24 @@ func (r *Postgres) CreateProgram(ctx context.Context, item domain.Program) (doma
 
 // GetProgram возвращает активную программу по ID.
 func (r *Postgres) GetProgram(ctx context.Context, id string) (domain.Program, error) {
-	item, err := scanProgram(r.pool.QueryRow(ctx, `SELECT id,university_id,name,short_name,faculty,degree_level,start_year,status,created_by,updated_by,created_at,updated_at,deleted_at FROM `+r.readTable("programs")+` WHERE id=$1 AND deleted_at IS NULL`, id))
+	t := programs
+	statement := r.catalogRead(t, publicPrograms).SELECT(programColumns(t)).
+		WHERE(t.ID.EQ(db.UUID(id)).AND(t.DeletedAt.IS_NULL()))
+	item, err := scanProgram(db.QueryRow(ctx, r.pool, statement))
 
 	return item, translateNotFound(err, apperror.ProgramNotFound)
 }
 
 // ListPrograms возвращает активные программы parent university или общий список.
 func (r *Postgres) ListPrograms(ctx context.Context, parentID string, options domain.ListOptions) ([]domain.Program, error) {
-	const selectProgram = `SELECT id,university_id,name,short_name,faculty,degree_level,start_year,status,created_by,updated_by,created_at,updated_at,deleted_at FROM `
-	query := selectProgram + r.readTable("programs") + ` WHERE deleted_at IS NULL AND ($1='' OR status::text=$1) AND ($2='' OR name ILIKE '%'||$2||'%') ORDER BY name,id LIMIT $3 OFFSET $4`
-	args := []any{options.Status, options.Search, options.Limit, options.Offset}
+	t := programs
+	condition := catalogFilter(t.DeletedAt, t.Status, t.Name, options)
 	if strings.TrimSpace(parentID) != "" {
-		query = selectProgram + r.readTable("programs") + ` WHERE university_id=$1::uuid AND deleted_at IS NULL AND ($2='' OR status::text=$2) AND ($3='' OR name ILIKE '%'||$3||'%') ORDER BY name,id LIMIT $4 OFFSET $5`
-		args = []any{parentID, options.Status, options.Search, options.Limit, options.Offset}
+		condition = condition.AND(t.UniversityID.EQ(db.UUID(parentID)))
 	}
-
-	rows, err := r.pool.Query(ctx, query, args...)
+	statement := r.catalogRead(t, publicPrograms).SELECT(programColumns(t)).
+		WHERE(condition).ORDER_BY(t.Name.ASC(), t.ID.ASC())
+	rows, err := db.Query(ctx, r.pool, catalogPage(statement, options))
 	if err != nil {
 		return nil, err
 	}
@@ -246,8 +310,12 @@ func (r *Postgres) ListPrograms(ctx context.Context, parentID string, options do
 // UpdateProgram обновляет программу и пишет outbox event.
 func (r *Postgres) UpdateProgram(ctx context.Context, item domain.Program) (domain.Program, error) {
 	return writeCatalog(ctx, r.pool, func(tx pgx.Tx) (domain.Program, error) {
-		row := tx.QueryRow(ctx, `UPDATE programs SET name=$2,short_name=$3,faculty=$4,degree_level=$5,start_year=$6,updated_by=$7,updated_at=now() WHERE id=$1 AND deleted_at IS NULL RETURNING id,university_id,name,short_name,faculty,degree_level,start_year,status,created_by,updated_by,created_at,updated_at,deleted_at`, item.ID, item.Name, item.ShortName, item.Faculty, item.DegreeLevel, item.StartYear, item.UpdatedBy)
-		result, err := scanProgram(row)
+		t := programs
+		statement := t.UPDATE(t.Name, t.ShortName, t.Faculty, t.DegreeLevel, t.StartYear, t.UpdatedBy, t.UpdatedAt).
+			SET(item.Name, item.ShortName, item.Faculty, item.DegreeLevel, item.StartYear, item.UpdatedBy, pg.NOW()).
+			WHERE(t.ID.EQ(db.UUID(item.ID)).AND(t.DeletedAt.IS_NULL())).
+			RETURNING(programColumns(t))
+		result, err := scanProgram(db.QueryRow(ctx, tx, statement))
 		if err != nil {
 			return domain.Program{}, translateConstraint(translateNotFound(err, apperror.ProgramNotFound), apperror.ProgramAlreadyExists)
 		}
@@ -258,13 +326,20 @@ func (r *Postgres) UpdateProgram(ctx context.Context, item domain.Program) (doma
 
 // DeleteProgram выполняет soft delete программы.
 func (r *Postgres) DeleteProgram(ctx context.Context, id, actorID string) error {
-	return r.softDelete(ctx, "programs", "program", id, actorID)
+	t := programs
+	statement := catalogDelete(t, t.ID, t.UpdatedBy, t.UpdatedAt, t.DeletedAt, id, actorID)
+
+	return r.softDelete(ctx, statement, "program", apperror.ProgramNotFound, id, actorID)
 }
 
 // ChangeProgramStatus меняет status программы и пишет outbox event.
 func (r *Postgres) ChangeProgramStatus(ctx context.Context, id string, status domain.Status, actorID string) (domain.Program, error) {
 	return writeCatalog(ctx, r.pool, func(tx pgx.Tx) (domain.Program, error) {
-		result, err := scanProgram(tx.QueryRow(ctx, `UPDATE programs SET status=$2,updated_by=$3,updated_at=now() WHERE id=$1 AND deleted_at IS NULL RETURNING id,university_id,name,short_name,faculty,degree_level,start_year,status,created_by,updated_by,created_at,updated_at,deleted_at`, id, status, actorID))
+		t := programs
+		statement := t.UPDATE(t.Status, t.UpdatedBy, t.UpdatedAt).SET(status, actorID, pg.NOW()).
+			WHERE(t.ID.EQ(db.UUID(id)).AND(t.DeletedAt.IS_NULL())).
+			RETURNING(programColumns(t))
+		result, err := scanProgram(db.QueryRow(ctx, tx, statement))
 		if err != nil {
 			return domain.Program{}, translateConstraint(translateNotFound(err, apperror.ProgramNotFound), apperror.ProgramAlreadyExists)
 		}
@@ -286,7 +361,11 @@ func (r *Postgres) CreateCourse(ctx context.Context, item domain.Course) (domain
 	}
 
 	return writeCatalog(ctx, r.pool, func(tx pgx.Tx) (domain.Course, error) {
-		row := tx.QueryRow(ctx, `INSERT INTO courses (program_id,name,slug,description,semester,year_number,status,created_by,updated_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8) RETURNING id,program_id,name,slug,description,semester,year_number,status,created_by,updated_by,created_at,updated_at,deleted_at`, item.ProgramID, item.Name, item.Slug, item.Description, item.Semester, item.YearNumber, item.Status, item.CreatedBy)
+		t := courses
+		statement := t.INSERT(t.ProgramID, t.Name, t.Slug, t.Description, t.Semester, t.YearNumber, t.Status, t.CreatedBy, t.UpdatedBy).
+			VALUES(item.ProgramID, item.Name, item.Slug, item.Description, item.Semester, item.YearNumber, item.Status, item.CreatedBy, item.CreatedBy).
+			RETURNING(courseColumns(t))
+		row := db.QueryRow(ctx, tx, statement)
 		result, err := scanCourse(row)
 		if err != nil {
 			return domain.Course{}, translateConstraint(err, apperror.CourseAlreadyExists)
@@ -298,22 +377,24 @@ func (r *Postgres) CreateCourse(ctx context.Context, item domain.Course) (domain
 
 // GetCourse возвращает активный курс по ID.
 func (r *Postgres) GetCourse(ctx context.Context, id string) (domain.Course, error) {
-	item, err := scanCourse(r.pool.QueryRow(ctx, `SELECT id,program_id,name,slug,description,semester,year_number,status,created_by,updated_by,created_at,updated_at,deleted_at FROM `+r.readTable("courses")+` WHERE id=$1 AND deleted_at IS NULL`, id))
+	t := courses
+	statement := r.catalogRead(t, publicCourses).SELECT(courseColumns(t)).
+		WHERE(t.ID.EQ(db.UUID(id)).AND(t.DeletedAt.IS_NULL()))
+	item, err := scanCourse(db.QueryRow(ctx, r.pool, statement))
 
 	return item, translateNotFound(err, apperror.CourseNotFound)
 }
 
 // ListCourses возвращает активные курсы parent program или общий список.
 func (r *Postgres) ListCourses(ctx context.Context, parentID string, options domain.ListOptions) ([]domain.Course, error) {
-	const selectCourse = `SELECT id,program_id,name,slug,description,semester,year_number,status,created_by,updated_by,created_at,updated_at,deleted_at FROM `
-	query := selectCourse + r.readTable("courses") + ` WHERE deleted_at IS NULL AND ($1='' OR status::text=$1) AND ($2='' OR name ILIKE '%'||$2||'%') ORDER BY name,id LIMIT $3 OFFSET $4`
-	args := []any{options.Status, options.Search, options.Limit, options.Offset}
+	t := courses
+	condition := catalogFilter(t.DeletedAt, t.Status, t.Name, options)
 	if strings.TrimSpace(parentID) != "" {
-		query = selectCourse + r.readTable("courses") + ` WHERE program_id=$1::uuid AND deleted_at IS NULL AND ($2='' OR status::text=$2) AND ($3='' OR name ILIKE '%'||$3||'%') ORDER BY name,id LIMIT $4 OFFSET $5`
-		args = []any{parentID, options.Status, options.Search, options.Limit, options.Offset}
+		condition = condition.AND(t.ProgramID.EQ(db.UUID(parentID)))
 	}
-
-	rows, err := r.pool.Query(ctx, query, args...)
+	statement := r.catalogRead(t, publicCourses).SELECT(courseColumns(t)).
+		WHERE(condition).ORDER_BY(t.Name.ASC(), t.ID.ASC())
+	rows, err := db.Query(ctx, r.pool, catalogPage(statement, options))
 	if err != nil {
 		return nil, err
 	}
@@ -333,7 +414,12 @@ func (r *Postgres) ListCourses(ctx context.Context, parentID string, options dom
 // UpdateCourse обновляет курс и пишет outbox event.
 func (r *Postgres) UpdateCourse(ctx context.Context, item domain.Course) (domain.Course, error) {
 	return writeCatalog(ctx, r.pool, func(tx pgx.Tx) (domain.Course, error) {
-		result, err := scanCourse(tx.QueryRow(ctx, `UPDATE courses SET name=$2,slug=$3,description=$4,semester=$5,year_number=$6,updated_by=$7,updated_at=now() WHERE id=$1 AND deleted_at IS NULL RETURNING id,program_id,name,slug,description,semester,year_number,status,created_by,updated_by,created_at,updated_at,deleted_at`, item.ID, item.Name, item.Slug, item.Description, item.Semester, item.YearNumber, item.UpdatedBy))
+		t := courses
+		statement := t.UPDATE(t.Name, t.Slug, t.Description, t.Semester, t.YearNumber, t.UpdatedBy, t.UpdatedAt).
+			SET(item.Name, item.Slug, item.Description, item.Semester, item.YearNumber, item.UpdatedBy, pg.NOW()).
+			WHERE(t.ID.EQ(db.UUID(item.ID)).AND(t.DeletedAt.IS_NULL())).
+			RETURNING(courseColumns(t))
+		result, err := scanCourse(db.QueryRow(ctx, tx, statement))
 		if err != nil {
 			return domain.Course{}, translateConstraint(translateNotFound(err, apperror.CourseNotFound), apperror.CourseAlreadyExists)
 		}
@@ -344,13 +430,20 @@ func (r *Postgres) UpdateCourse(ctx context.Context, item domain.Course) (domain
 
 // DeleteCourse выполняет soft delete курса.
 func (r *Postgres) DeleteCourse(ctx context.Context, id, actorID string) error {
-	return r.softDelete(ctx, "courses", "course", id, actorID)
+	t := courses
+	statement := catalogDelete(t, t.ID, t.UpdatedBy, t.UpdatedAt, t.DeletedAt, id, actorID)
+
+	return r.softDelete(ctx, statement, "course", apperror.CourseNotFound, id, actorID)
 }
 
 // ChangeCourseStatus меняет status курса и пишет outbox event.
 func (r *Postgres) ChangeCourseStatus(ctx context.Context, id string, status domain.Status, actorID string) (domain.Course, error) {
 	return writeCatalog(ctx, r.pool, func(tx pgx.Tx) (domain.Course, error) {
-		result, err := scanCourse(tx.QueryRow(ctx, `UPDATE courses SET status=$2,updated_by=$3,updated_at=now() WHERE id=$1 AND deleted_at IS NULL RETURNING id,program_id,name,slug,description,semester,year_number,status,created_by,updated_by,created_at,updated_at,deleted_at`, id, status, actorID))
+		t := courses
+		statement := t.UPDATE(t.Status, t.UpdatedBy, t.UpdatedAt).SET(status, actorID, pg.NOW()).
+			WHERE(t.ID.EQ(db.UUID(id)).AND(t.DeletedAt.IS_NULL())).
+			RETURNING(courseColumns(t))
+		result, err := scanCourse(db.QueryRow(ctx, tx, statement))
 		if err != nil {
 			return domain.Course{}, translateConstraint(translateNotFound(err, apperror.CourseNotFound), apperror.CourseAlreadyExists)
 		}
@@ -358,9 +451,6 @@ func (r *Postgres) ChangeCourseStatus(ctx context.Context, id string, status dom
 		return result, insertCatalogEvent(ctx, tx, "catalog.course.updated", "course", id, actorID, result)
 	})
 }
-
-const topicColumns = `id,course_id,parent_topic_id,title,slug,description,order_index,
-	difficulty,status,created_by,updated_by,created_at,updated_at,deleted_at,estimated_study_minutes,learning_outcomes`
 
 // CreateTopic создает тему, если курс существует или не задан.
 func (r *Postgres) CreateTopic(ctx context.Context, item domain.Topic) (domain.Topic, error) {
@@ -376,12 +466,13 @@ func (r *Postgres) CreateTopic(ctx context.Context, item domain.Topic) (domain.T
 
 	return writeCatalog(ctx, r.pool, func(tx pgx.Tx) (domain.Topic, error) {
 		minutes, outcomes := topicLearningValues(item.LearningMetadata)
-		row := tx.QueryRow(ctx, `
-			INSERT INTO topics (course_id,parent_topic_id,title,slug,description,order_index,difficulty,
-				status,created_by,updated_by,estimated_study_minutes,learning_outcomes)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10,COALESCE($11::text[],'{}'))
-			RETURNING `+topicColumns, item.CourseID, item.ParentTopicID, item.Title, item.Slug,
-			item.Description, item.OrderIndex, item.Difficulty, item.Status, item.CreatedBy, minutes, outcomes)
+		t := topics
+		statement := t.INSERT(t.CourseID, t.ParentTopicID, t.Title, t.Slug, t.Description, t.OrderIndex, t.Difficulty,
+			t.Status, t.CreatedBy, t.UpdatedBy, t.EstimatedStudyMinutes, t.LearningOutcomes).
+			VALUES(item.CourseID, item.ParentTopicID, item.Title, item.Slug, item.Description, item.OrderIndex,
+				item.Difficulty, item.Status, item.CreatedBy, item.CreatedBy, minutes, learningOutcomes(outcomes)).
+			RETURNING(topicColumns(t))
+		row := db.QueryRow(ctx, tx, statement)
 		result, err := scanTopic(row)
 		if err != nil {
 			return domain.Topic{}, translateConstraint(err, apperror.TopicAlreadyExists)
@@ -393,44 +484,17 @@ func (r *Postgres) CreateTopic(ctx context.Context, item domain.Topic) (domain.T
 
 // GetTopic возвращает активную тему по ID.
 func (r *Postgres) GetTopic(ctx context.Context, id string) (domain.Topic, error) {
-	item, err := scanTopic(r.pool.QueryRow(ctx, `SELECT `+topicColumns+` FROM `+r.readTable("topics")+` WHERE id=$1 AND deleted_at IS NULL`, id))
+	t := topics
+	statement := r.catalogRead(t, publicTopics).SELECT(topicColumns(t)).
+		WHERE(t.ID.EQ(db.UUID(id)).AND(t.DeletedAt.IS_NULL()))
+	item, err := scanTopic(db.QueryRow(ctx, r.pool, statement))
 
 	return item, translateNotFound(err, apperror.TopicNotFound)
 }
 
 // ListTopics возвращает активные темы parent course или общий список.
 func (r *Postgres) ListTopics(ctx context.Context, parentID string, options domain.ListOptions) ([]domain.Topic, error) {
-	const selectTopic = `SELECT ` + topicColumns + ` FROM `
-	query := selectTopic + r.readTable("topics") + ` t WHERE deleted_at IS NULL AND ($1='' OR status::text=$1) AND ($2='' OR title ILIKE '%'||$2||'%') ORDER BY order_index,title,id LIMIT $3 OFFSET $4`
-	args := []any{options.Status, options.Search, options.Limit, options.Offset}
-	if strings.TrimSpace(parentID) == "" && !r.publicReads {
-		query = `WITH page AS MATERIALIZED (
-			SELECT id FROM topics
-			WHERE deleted_at IS NULL AND ($1='' OR status::text=$1) AND ($2='' OR title ILIKE '%'||$2||'%')
-			ORDER BY order_index,title,id LIMIT $3 OFFSET $4
-		) ` + selectTopic + `page JOIN topics USING (id) ORDER BY order_index,title,id`
-	} else if strings.TrimSpace(parentID) != "" {
-		query = selectTopic + `topics t WHERE course_id=$1::uuid AND deleted_at IS NULL AND ($2='' OR status::text=$2) AND ($3='' OR title ILIKE '%'||$3||'%') ORDER BY order_index,title,id LIMIT $4 OFFSET $5`
-		if r.publicReads {
-			// Обход от корней не включает циклы и потомков скрытого родителя.
-			query = `WITH RECURSIVE visible AS (
-				SELECT * FROM topics
-				 WHERE course_id=$1 AND parent_topic_id IS NULL AND status='active' AND deleted_at IS NULL
-				   AND EXISTS (SELECT 1 FROM catalog_public_courses WHERE id=$1)
-				UNION ALL
-				SELECT child.* FROM visible v JOIN LATERAL (
-					SELECT * FROM topics
-					 WHERE course_id=$1 AND parent_topic_id=v.id AND status='active' AND deleted_at IS NULL
-					 OFFSET 0
-				) child ON TRUE
-			) ` + selectTopic + `visible t
-				WHERE ($2='' OR $2='active') AND ($3='' OR t.title ILIKE '%'||$3||'%')
-				ORDER BY t.order_index,t.title,t.id LIMIT $4 OFFSET $5`
-		}
-		args = []any{parentID, options.Status, options.Search, options.Limit, options.Offset}
-	}
-
-	rows, err := r.pool.Query(ctx, query, args...)
+	rows, err := db.Query(ctx, r.pool, r.topicPage(parentID, options))
 	if err != nil {
 		return nil, err
 	}
@@ -447,18 +511,71 @@ func (r *Postgres) ListTopics(ctx context.Context, parentID string, options doma
 	return result, rows.Err()
 }
 
+func (r *Postgres) topicPage(parentID string, options domain.ListOptions) pg.Statement {
+	t := topics
+	order := []pg.OrderByClause{t.OrderIndex.ASC(), t.Title.ASC(), t.ID.ASC()}
+	condition := catalogFilter(t.DeletedAt, t.Status, t.Title, options)
+	if strings.TrimSpace(parentID) == "" && !r.publicReads {
+		// Сначала узкая страница ID, затем чтение остальных колонок этих строк.
+		page := catalogPage(t.SELECT(t.ID).WHERE(condition).ORDER_BY(order...), options).AsTable("page")
+
+		return t.INNER_JOIN(page, t.ID.EQ(t.ID.From(page))).SELECT(topicColumns(t)).ORDER_BY(order...)
+	}
+	if strings.TrimSpace(parentID) != "" {
+		if r.publicReads {
+			return publicCourseTopicPage(parentID, options)
+		}
+		condition = condition.AND(t.CourseID.EQ(db.UUID(parentID)))
+	}
+
+	return catalogPage(r.catalogRead(t, publicTopics).SELECT(topicColumns(t)).WHERE(condition).ORDER_BY(order...), options)
+}
+
+func publicCourseTopicPage(parentID string, options domain.ListOptions) pg.Statement {
+	t := topics
+	walk := pg.CTE("visible")
+	course := db.UUID(parentID)
+	// Литерал enum соответствует предикату частичного индекса. Обход от корней исключает
+	// циклы и потомков скрытых родителей, а OFFSET 0 сохраняет поиск детей по индексу.
+	inCourse := t.CourseID.EQ(course).AND(t.Status.EQ(enum.CatalogStatus.Active)).AND(t.DeletedAt.IS_NULL())
+	publicCourse := publicCourses.SELECT(pg.Int32(1)).WHERE(courses.ID.EQ(course))
+	roots := t.SELECT(topicColumns(t)).WHERE(inCourse.AND(t.ParentTopicID.IS_NULL()).AND(pg.EXISTS(publicCourse)))
+	child := pg.LATERAL(t.SELECT(topicColumns(t)).WHERE(inCourse.AND(t.ParentTopicID.EQ(t.ID.From(walk)))).OFFSET(0)).AS("child")
+	walk.AS(roots.UNION_ALL(walk.CROSS_JOIN(child).SELECT(topicColumns(t).From(child))))
+	condition := pg.Bool(true)
+	if options.Status != "" && options.Status != string(domain.StatusActive) {
+		condition = pg.Bool(false)
+	}
+	if options.Search != "" {
+		condition = condition.AND(catalogSearch(t.Title.From(walk), options.Search))
+	}
+	page := walk.SELECT(topicColumns(t).From(walk)).WHERE(condition).
+		ORDER_BY(t.OrderIndex.From(walk).ASC(), t.Title.From(walk).ASC(), t.ID.From(walk).ASC())
+
+	return pg.WITH_RECURSIVE(walk)(catalogPage(page, options))
+}
+
+func learningOutcomes(values []string) pg.Expression {
+	if len(values) == 0 {
+		values = []string{}
+	}
+
+	return pg.CAST(db.Param(values)).AS_TEXT_ARRAY()
+}
+
 // UpdateTopic обновляет тему и пишет outbox event.
 func (r *Postgres) UpdateTopic(ctx context.Context, item domain.Topic) (domain.Topic, error) {
 	return writeCatalog(ctx, r.pool, func(tx pgx.Tx) (domain.Topic, error) {
+		t := topics
+		current := t.ID.EQ(db.UUID(item.ID)).AND(t.DeletedAt.IS_NULL())
 		var courseID *string
 		// Две темы одного курса не должны менять родителей по одному старому дереву.
-		if err := tx.QueryRow(ctx, `
-			SELECT course_id, pg_advisory_xact_lock(hashtextextended('entities:topic-tree:'||COALESCE(course_id::text,'backlog'),0))
-			FROM topics WHERE id=$1 AND deleted_at IS NULL`, item.ID).Scan(&courseID, nil); err != nil {
+		lock := t.SELECT(t.CourseID, catalogScopeLock("entities:topic-tree:", t.CourseID)).WHERE(current)
+		if err := db.QueryRow(ctx, tx, lock).Scan(&courseID, nil); err != nil {
 			return domain.Topic{}, translateNotFound(err, apperror.TopicNotFound)
 		}
 		var oldParent *string
-		if err := tx.QueryRow(ctx, `SELECT parent_topic_id FROM topics WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, item.ID).Scan(&oldParent); err != nil {
+		if err := db.QueryRow(ctx, tx, t.SELECT(t.ParentTopicID).WHERE(current).FOR(pg.UPDATE())).Scan(&oldParent); err != nil {
 			return domain.Topic{}, translateNotFound(err, apperror.TopicNotFound)
 		}
 		moved := !sameOptionalString(oldParent, item.ParentTopicID)
@@ -467,15 +584,15 @@ func (r *Postgres) UpdateTopic(ctx context.Context, item domain.Topic) (domain.T
 				return domain.Topic{}, err
 			}
 		}
-		minutes, outcomes := topicLearningValues(item.LearningMetadata)
-		result, err := scanTopic(tx.QueryRow(ctx, `
-			UPDATE topics SET parent_topic_id=$2,title=$3,slug=$4,description=$5,order_index=$6,
-				difficulty=$7,updated_by=$8,updated_at=now(),
-				estimated_study_minutes=CASE WHEN $9::boolean THEN $10::smallint ELSE estimated_study_minutes END,
-				learning_outcomes=CASE WHEN $9::boolean THEN COALESCE($11::text[],'{}') ELSE learning_outcomes END
-			WHERE id=$1 AND deleted_at IS NULL RETURNING `+topicColumns,
-			item.ID, item.ParentTopicID, item.Title, item.Slug, item.Description, item.OrderIndex,
-			item.Difficulty, item.UpdatedBy, item.LearningMetadata != nil, minutes, outcomes))
+		columns := pg.ColumnList{t.ParentTopicID, t.Title, t.Slug, t.Description, t.OrderIndex,
+			t.Difficulty, t.UpdatedBy, t.UpdatedAt}
+		values := []any{item.Title, item.Slug, item.Description, item.OrderIndex, item.Difficulty, item.UpdatedBy, pg.NOW()}
+		if item.LearningMetadata != nil {
+			columns = append(columns, t.EstimatedStudyMinutes, t.LearningOutcomes)
+			values = append(values, item.LearningMetadata.EstimatedMinutes, learningOutcomes(item.LearningMetadata.Outcomes))
+		}
+		statement := t.UPDATE(columns).SET(item.ParentTopicID, values...).WHERE(current).RETURNING(topicColumns(t))
+		result, err := scanTopic(db.QueryRow(ctx, tx, statement))
 		if err != nil {
 			return domain.Topic{}, translateConstraint(translateNotFound(err, apperror.TopicNotFound), apperror.TopicAlreadyExists)
 		}
@@ -487,13 +604,20 @@ func (r *Postgres) UpdateTopic(ctx context.Context, item domain.Topic) (domain.T
 
 // DeleteTopic выполняет soft delete темы.
 func (r *Postgres) DeleteTopic(ctx context.Context, id, actorID string) error {
-	return r.softDelete(ctx, "topics", "topic", id, actorID)
+	t := topics
+	statement := catalogDelete(t, t.ID, t.UpdatedBy, t.UpdatedAt, t.DeletedAt, id, actorID)
+
+	return r.softDelete(ctx, statement, "topic", apperror.TopicNotFound, id, actorID)
 }
 
 // ChangeTopicStatus меняет status темы и пишет outbox event.
 func (r *Postgres) ChangeTopicStatus(ctx context.Context, id string, status domain.Status, actorID string) (domain.Topic, error) {
 	return writeCatalog(ctx, r.pool, func(tx pgx.Tx) (domain.Topic, error) {
-		result, err := scanTopic(tx.QueryRow(ctx, `UPDATE topics SET status=$2,updated_by=$3,updated_at=now() WHERE id=$1 AND deleted_at IS NULL RETURNING `+topicColumns, id, status, actorID))
+		t := topics
+		statement := t.UPDATE(t.Status, t.UpdatedBy, t.UpdatedAt).SET(status, actorID, pg.NOW()).
+			WHERE(t.ID.EQ(db.UUID(id)).AND(t.DeletedAt.IS_NULL())).
+			RETURNING(topicColumns(t))
+		result, err := scanTopic(db.QueryRow(ctx, tx, statement))
 		if err != nil {
 			return domain.Topic{}, translateConstraint(translateNotFound(err, apperror.TopicNotFound), apperror.TopicAlreadyExists)
 		}
@@ -512,9 +636,10 @@ func (r *Postgres) AddPrerequisite(ctx context.Context, item domain.TopicPrerequ
 		if checkErr := checkPrerequisite(ctx, tx, item, courseID); checkErr != nil {
 			return domain.TopicPrerequisite{}, checkErr
 		}
-		err = tx.QueryRow(ctx, `
-			INSERT INTO topic_prerequisites (topic_id,prerequisite_topic_id) VALUES ($1,$2)
-			RETURNING topic_id,prerequisite_topic_id,created_at`, item.TopicID, item.PrerequisiteTopicID).
+		t := prerequisites
+		statement := t.INSERT(t.TopicID, t.PrerequisiteTopicID).VALUES(item.TopicID, item.PrerequisiteTopicID).
+			RETURNING(t.TopicID, t.PrerequisiteTopicID, t.CreatedAt)
+		err = db.QueryRow(ctx, tx, statement).
 			Scan(&item.TopicID, &item.PrerequisiteTopicID, &item.CreatedAt)
 		if err != nil {
 			return domain.TopicPrerequisite{}, translateConstraint(err, apperror.InvalidTopicPrerequisite)
@@ -534,7 +659,9 @@ func (r *Postgres) RemovePrerequisite(ctx context.Context, topicID, prerequisite
 
 			return err
 		}
-		tag, err := tx.Exec(ctx, `DELETE FROM topic_prerequisites WHERE topic_id=$1 AND prerequisite_topic_id=$2`, topicID, prerequisiteID)
+		t := prerequisites
+		statement := t.DELETE().WHERE(t.TopicID.EQ(db.UUID(topicID)).AND(t.PrerequisiteTopicID.EQ(db.UUID(prerequisiteID))))
+		tag, err := db.Exec(ctx, tx, statement)
 		if err != nil {
 			return err
 		}
@@ -548,12 +675,15 @@ func (r *Postgres) RemovePrerequisite(ctx context.Context, topicID, prerequisite
 
 // ListPrerequisites возвращает prerequisites темы.
 func (r *Postgres) ListPrerequisites(ctx context.Context, topicID string) ([]domain.TopicPrerequisite, error) {
-	query := `SELECT edge.topic_id,edge.prerequisite_topic_id,edge.created_at FROM topic_prerequisites AS edge WHERE edge.topic_id=$1`
+	t := prerequisites
+	condition := t.TopicID.EQ(db.UUID(topicID))
 	if r.publicReads {
-		query += ` AND EXISTS (SELECT 1 FROM catalog_public_topics t WHERE t.id = edge.topic_id)
-		           AND EXISTS (SELECT 1 FROM catalog_public_topics t WHERE t.id = edge.prerequisite_topic_id)`
+		condition = condition.AND(pg.EXISTS(publicTopics.SELECT(pg.Int32(1)).WHERE(topics.ID.EQ(t.TopicID)))).
+			AND(pg.EXISTS(publicTopics.SELECT(pg.Int32(1)).WHERE(topics.ID.EQ(t.PrerequisiteTopicID))))
 	}
-	rows, err := r.pool.Query(ctx, query+` ORDER BY created_at,prerequisite_topic_id`, topicID)
+	statement := t.SELECT(t.TopicID, t.PrerequisiteTopicID, t.CreatedAt).WHERE(condition).
+		ORDER_BY(t.CreatedAt.ASC(), t.PrerequisiteTopicID.ASC())
+	rows, err := db.Query(ctx, r.pool, statement)
 	if err != nil {
 		return nil, err
 	}
@@ -618,32 +748,44 @@ func (r *Postgres) ValidateBinding(ctx context.Context, binding domain.Binding) 
 
 // activeUniversityExists проверяет, что университет существует и не удалён.
 func (r *Postgres) activeUniversityExists(ctx context.Context, id string) (bool, error) {
+	t := universities
+	statement := pg.SELECT(pg.EXISTS(r.catalogRead(t, publicUniversities).SELECT(pg.Int32(1)).
+		WHERE(t.ID.EQ(db.UUID(id)).AND(t.DeletedAt.IS_NULL()))))
 	var exists bool
-	err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM `+r.readTable("universities")+` WHERE id=$1 AND deleted_at IS NULL)`, id).Scan(&exists)
+	err := db.QueryRow(ctx, r.pool, statement).Scan(&exists)
 
 	return exists, err
 }
 
 // activeProgramExists проверяет, что программа существует и не удалена.
 func (r *Postgres) activeProgramExists(ctx context.Context, id string) (bool, error) {
+	t := programs
+	statement := pg.SELECT(pg.EXISTS(t.SELECT(pg.Int32(1)).
+		WHERE(t.ID.EQ(db.UUID(id)).AND(t.DeletedAt.IS_NULL()))))
 	var exists bool
-	err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM programs WHERE id=$1 AND deleted_at IS NULL)`, id).Scan(&exists)
+	err := db.QueryRow(ctx, r.pool, statement).Scan(&exists)
 
 	return exists, err
 }
 
 // activeCourseExists проверяет, что курс существует и не удалён.
 func (r *Postgres) activeCourseExists(ctx context.Context, id string) (bool, error) {
+	t := courses
+	statement := pg.SELECT(pg.EXISTS(t.SELECT(pg.Int32(1)).
+		WHERE(t.ID.EQ(db.UUID(id)).AND(t.DeletedAt.IS_NULL()))))
 	var exists bool
-	err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM courses WHERE id=$1 AND deleted_at IS NULL)`, id).Scan(&exists)
+	err := db.QueryRow(ctx, r.pool, statement).Scan(&exists)
 
 	return exists, err
 }
 
 // activeProgramUniversityID возвращает university_id активной программы.
 func (r *Postgres) activeProgramUniversityID(ctx context.Context, id string) (*string, bool, error) {
+	t := programs
+	statement := r.catalogRead(t, publicPrograms).SELECT(t.UniversityID).
+		WHERE(t.ID.EQ(db.UUID(id)).AND(t.DeletedAt.IS_NULL()))
 	var parentID *string
-	if err := r.pool.QueryRow(ctx, `SELECT university_id FROM `+r.readTable("programs")+` WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&parentID); err != nil {
+	if err := db.QueryRow(ctx, r.pool, statement).Scan(&parentID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, false, nil
 		}
@@ -656,8 +798,11 @@ func (r *Postgres) activeProgramUniversityID(ctx context.Context, id string) (*s
 
 // activeCourseProgramID возвращает program_id активного курса.
 func (r *Postgres) activeCourseProgramID(ctx context.Context, id string) (*string, bool, error) {
+	t := courses
+	statement := r.catalogRead(t, publicCourses).SELECT(t.ProgramID).
+		WHERE(t.ID.EQ(db.UUID(id)).AND(t.DeletedAt.IS_NULL()))
 	var parentID *string
-	if err := r.pool.QueryRow(ctx, `SELECT program_id FROM `+r.readTable("courses")+` WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&parentID); err != nil {
+	if err := db.QueryRow(ctx, r.pool, statement).Scan(&parentID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, false, nil
 		}
@@ -670,8 +815,11 @@ func (r *Postgres) activeCourseProgramID(ctx context.Context, id string) (*strin
 
 // activeTopicCourseID возвращает course_id активной темы.
 func (r *Postgres) activeTopicCourseID(ctx context.Context, id string) (*string, bool, error) {
+	t := topics
+	statement := r.catalogRead(t, publicTopics).SELECT(t.CourseID).
+		WHERE(t.ID.EQ(db.UUID(id)).AND(t.DeletedAt.IS_NULL()))
 	var parentID *string
-	if err := r.pool.QueryRow(ctx, `SELECT course_id FROM `+r.readTable("topics")+` WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&parentID); err != nil {
+	if err := db.QueryRow(ctx, r.pool, statement).Scan(&parentID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, false, nil
 		}
@@ -694,27 +842,26 @@ func sameOptionalString(left, right *string) bool {
 	return *left == *right
 }
 
-// softDelete выполняет soft delete только для разрешённых catalog-таблиц и пишет outbox event.
-func (r *Postgres) softDelete(ctx context.Context, table, aggregate, id, actorID string) error {
-	allowed := map[string]string{"universities": apperror.UniversityNotFound, "programs": apperror.ProgramNotFound, "courses": apperror.CourseNotFound, "topics": apperror.TopicNotFound}
-	code, ok := allowed[table]
-	if !ok {
-		return fmt.Errorf("unsupported table %q", table)
-	}
-	// table берётся только из allowlist, поэтому fmt.Sprintf не принимает пользовательский ввод.
-	query := fmt.Sprintf("UPDATE %s SET deleted_at=now(),updated_at=now(),updated_by=$2 WHERE id=$1 AND deleted_at IS NULL", table)
+func catalogDelete(t pg.Table, idColumn, updatedBy pg.ColumnString, updatedAt, deletedAt pg.ColumnTimestampz, id, actorID string) pg.UpdateStatement {
+	return t.UPDATE(deletedAt, updatedAt, updatedBy).SET(pg.NOW(), pg.NOW(), actorID).
+		WHERE(idColumn.EQ(db.UUID(id)).AND(deletedAt.IS_NULL()))
+}
 
+// softDelete применяет подготовленное изменение и пишет outbox event.
+func (r *Postgres) softDelete(ctx context.Context, statement pg.UpdateStatement, aggregate, code, id, actorID string) error {
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, query, id, actorID)
+		tag, err := db.Exec(ctx, tx, statement)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() == 0 {
 			return apperror.New(code, "объект не найден", 404)
 		}
-		if table == "universities" {
+		if aggregate == aggregateUniversity {
 			var hasLogo bool
-			if err := tx.QueryRow(ctx, `SELECT logo_file_id IS NOT NULL FROM universities WHERE id = $1`, id).Scan(&hasLogo); err != nil {
+			t := universities
+			check := t.SELECT(t.LogoFileID.IS_NOT_NULL()).WHERE(t.ID.EQ(db.UUID(id)))
+			if err := db.QueryRow(ctx, tx, check).Scan(&hasLogo); err != nil {
 				return err
 			}
 			if hasLogo {
