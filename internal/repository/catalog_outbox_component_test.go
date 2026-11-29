@@ -6,7 +6,10 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -118,6 +121,31 @@ func TestCatalogOutboxKafkaRecovery(t *testing.T) {
 		envelope.Revision != before+1 || string(record.Key) != item.ID {
 		t.Fatal("recovered event differs from catalog commit:", envelope, err)
 	}
+}
+
+//nolint:paralleltest // Проверяет метрику в общей component-БД.
+func TestCatalogOutboxMonitorSamplesPostgres(t *testing.T) {
+	pool := testCatalogPool(t, "")
+	monitor := outbox.NewMonitor(outbox.NewCatalogOutbox(pool, "catalog.metrics"))
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	done := make(chan error, 1)
+	go func() { done <- monitor.Run(ctx) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+
+	handler := monitor.Handler()
+	waitOutbox(t, ctx, func() bool {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequestWithContext(ctx, http.MethodGet, outbox.MetricsPath, nil))
+
+		return response.Code == http.StatusOK &&
+			strings.Contains(response.Body.String(), "entities_outbox_lag_sample_ok 1") &&
+			strings.Contains(response.Body.String(), "entities_outbox_oldest_pending_seconds ")
+	})
 }
 
 func startTestDispatcher(t *testing.T, ctx context.Context, events *outbox.CatalogOutbox, broker string) func() {

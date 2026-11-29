@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"net/http"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	db "github.com/overmindv/entities/internal/adapter/postgres"
+	"github.com/overmindv/entities/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/entities/internal/apperror"
 	"github.com/overmindv/entities/internal/domain"
 )
@@ -38,10 +41,14 @@ func insertCatalogEventWithReset(ctx context.Context, tx pgx.Tx, eventType, aggr
 	if err != nil {
 		return fmt.Errorf("encode catalog event: %w", err)
 	}
-	_, err = tx.Exec(ctx, `
-		INSERT INTO outbox_events (event_type,actor_user_id,aggregate_id,aggregate_type,payload,feed_visibility)
-		VALUES ($1,$2,$3,$4,$5,CASE WHEN $6::boolean THEN '{"scope_reset":true}'::jsonb END)`,
-		eventType, actorID, aggregateID, aggregateType, data, reset)
+	t := table.OutboxEvents.FromSchema("")
+	var visibility any
+	if reset {
+		visibility = `{"scope_reset":true}`
+	}
+	statement := t.INSERT(t.EventType, t.ActorUserID, t.AggregateID, t.AggregateType, t.Payload, t.FeedVisibility).
+		VALUES(eventType, actorID, aggregateID, aggregateType, data, visibility)
+	_, err = db.Exec(ctx, tx, statement)
 	if err != nil {
 		return fmt.Errorf("insert catalog event: %w", err)
 	}
@@ -49,12 +56,17 @@ func insertCatalogEventWithReset(ctx context.Context, tx pgx.Tx, eventType, aggr
 	return nil
 }
 
+func catalogScopeLock(prefix string, courseID pg.ColumnString) pg.Expression {
+	scope := pg.StringExp(pg.COALESCE(pg.CAST(courseID).AS_TEXT(), pg.Text("backlog")))
+
+	return pg.Func("pg_advisory_xact_lock", pg.Func("hashtextextended", pg.Text(prefix).CONCAT(scope), pg.Int64(0)))
+}
+
 func lockPrerequisiteGraph(ctx context.Context, tx pgx.Tx, topicID string) (*string, error) {
+	t := topics
+	statement := t.SELECT(t.CourseID, catalogScopeLock("entities:prerequisites:", t.CourseID)).WHERE(t.ID.EQ(db.UUID(topicID)))
 	var courseID *string
-	err := tx.QueryRow(ctx, `
-		SELECT course_id, pg_advisory_xact_lock(hashtextextended(
-		    'entities:prerequisites:' || COALESCE(course_id::text, 'backlog'), 0))
-		FROM topics WHERE id=$1`, topicID).Scan(&courseID, nil)
+	err := db.QueryRow(ctx, tx, statement).Scan(&courseID, nil)
 
 	return courseID, err
 }
@@ -63,13 +75,13 @@ func checkPrerequisite(ctx context.Context, tx pgx.Tx, item domain.TopicPrerequi
 	var count int
 	var sameCourse bool
 	// Берем новый снимок после ожидания блокировки и удерживаем обе темы до записи связи.
-	if err := tx.QueryRow(ctx, `
-		WITH endpoints AS (
-		    SELECT id, course_id FROM topics
-		    WHERE id IN ($1, $2) AND deleted_at IS NULL ORDER BY id FOR SHARE
-		)
-		SELECT count(*), COALESCE(bool_and(course_id IS NOT DISTINCT FROM $3::uuid), false)
-		FROM endpoints`, item.TopicID, item.PrerequisiteTopicID, courseID).Scan(&count, &sameCourse); err != nil {
+	t := topics
+	endpoints := pg.CTE("endpoints").AS(t.SELECT(t.ID, t.CourseID).
+		WHERE(t.ID.IN(db.UUID(item.TopicID), db.UUID(item.PrerequisiteTopicID)).AND(t.DeletedAt.IS_NULL())).
+		ORDER_BY(t.ID.ASC()).FOR(pg.SHARE()))
+	courseMatches := pg.BoolExp(pg.BinaryOperator(t.CourseID.From(endpoints), db.UUID(courseID), "IS NOT DISTINCT FROM"))
+	checkEndpoints := pg.WITH(endpoints)(endpoints.SELECT(pg.COUNT(pg.STAR), pg.COALESCE(pg.BOOL_AND(courseMatches), pg.Bool(false))))
+	if err := db.QueryRow(ctx, tx, checkEndpoints).Scan(&count, &sameCourse); err != nil {
 		return err
 	}
 	if count != 2 {
@@ -80,16 +92,15 @@ func checkPrerequisite(ctx context.Context, tx pgx.Tx, item domain.TopicPrerequi
 	}
 	var cycle bool
 	// OFFSET сохраняет поиск по индексу для каждой посещенной темы.
-	if err := tx.QueryRow(ctx, `
-		WITH RECURSIVE graph(id) AS (
-		    SELECT prerequisite_topic_id FROM topic_prerequisites WHERE topic_id=$1
-		    UNION
-		    SELECT p.prerequisite_topic_id FROM graph
-		    CROSS JOIN LATERAL (
-		        SELECT prerequisite_topic_id FROM topic_prerequisites WHERE topic_id=graph.id OFFSET 0
-		    ) p
-		)
-		SELECT EXISTS(SELECT 1 FROM graph WHERE id=$2)`, item.PrerequisiteTopicID, item.TopicID).Scan(&cycle); err != nil {
+	edge := prerequisites
+	id := pg.StringColumn("id")
+	graph := pg.CTE("graph", id)
+	children := pg.LATERAL(edge.SELECT(edge.PrerequisiteTopicID).
+		WHERE(edge.TopicID.EQ(id)).OFFSET(0)).AS("children")
+	graph.AS(edge.SELECT(edge.PrerequisiteTopicID).WHERE(edge.TopicID.EQ(db.UUID(item.PrerequisiteTopicID))).
+		UNION(graph.CROSS_JOIN(children).SELECT(edge.PrerequisiteTopicID.From(children))))
+	checkCycle := pg.WITH_RECURSIVE(graph)(pg.SELECT(pg.EXISTS(graph.SELECT(pg.Int32(1)).WHERE(id.EQ(db.UUID(item.TopicID))))))
+	if err := db.QueryRow(ctx, tx, checkCycle).Scan(&cycle); err != nil {
 		return err
 	}
 	if cycle {
@@ -101,18 +112,21 @@ func checkPrerequisite(ctx context.Context, tx pgx.Tx, item domain.TopicPrerequi
 
 func checkTopicMove(ctx context.Context, tx pgx.Tx, topicID, parentID string, courseID *string) error {
 	var root, cycle, invalidParent bool
-	if err := tx.QueryRow(ctx, `
-		WITH RECURSIVE ancestors AS (
-			SELECT id,parent_topic_id,course_id,deleted_at FROM topics WHERE id=$1
-			UNION
-			SELECT p.id,p.parent_topic_id,p.course_id,p.deleted_at
-			FROM ancestors a JOIN topics p ON p.id=a.parent_topic_id
-		)
-		SELECT EXISTS(SELECT 1 FROM ancestors WHERE parent_topic_id IS NULL),
-		       EXISTS(SELECT 1 FROM ancestors WHERE id=$2),
-		       NOT EXISTS(SELECT 1 FROM ancestors) OR EXISTS(
-		         SELECT 1 FROM ancestors WHERE deleted_at IS NOT NULL OR course_id IS DISTINCT FROM $3::uuid
-		       )`, parentID, topicID, courseID).Scan(&root, &cycle, &invalidParent); err != nil {
+	t := topics
+	p := topics.AS("parent")
+	ancestors := pg.CTE("ancestors")
+	first := t.SELECT(t.ID, t.ParentTopicID, t.CourseID, t.DeletedAt).WHERE(t.ID.EQ(db.UUID(parentID)))
+	next := ancestors.INNER_JOIN(p, p.ID.EQ(t.ParentTopicID.From(ancestors))).SELECT(p.ID, p.ParentTopicID, p.CourseID, p.DeletedAt)
+	ancestors.AS(first.UNION(next))
+
+	check := ancestors.SELECT(pg.Int32(1))
+	differentCourse := pg.BoolExp(pg.BinaryOperator(t.CourseID.From(ancestors), db.UUID(courseID), "IS DISTINCT FROM"))
+	hasRoot := pg.EXISTS(ancestors.SELECT(pg.Int32(1)).WHERE(t.ParentTopicID.From(ancestors).IS_NULL()))
+	hasCycle := pg.EXISTS(ancestors.SELECT(pg.Int32(1)).WHERE(t.ID.From(ancestors).EQ(db.UUID(topicID))))
+	invalid := pg.NOT(pg.EXISTS(check)).OR(pg.EXISTS(ancestors.SELECT(pg.Int32(1)).
+		WHERE(t.DeletedAt.From(ancestors).IS_NOT_NULL().OR(differentCourse))))
+	statement := pg.WITH_RECURSIVE(ancestors)(pg.SELECT(hasRoot, hasCycle, invalid))
+	if err := db.QueryRow(ctx, tx, statement).Scan(&root, &cycle, &invalidParent); err != nil {
 		return err
 	}
 	if invalidParent {

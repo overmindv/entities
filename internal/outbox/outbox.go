@@ -8,7 +8,10 @@ import (
 	"hash/crc32"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5/pgxpool"
+	db "github.com/overmindv/entities/internal/adapter/postgres"
+	"github.com/overmindv/entities/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/parker"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -51,14 +54,34 @@ var _ parker.Outbox = (*CatalogOutbox)(nil) // гарантирует реали
 
 var ErrClaimLost = errors.New("catalog outbox claim lost")
 
-const catalogUpdateSQL = `event_type IN ('catalog.' || aggregate_type || '.created', 'catalog.' || aggregate_type || '.updated')`
-const catalogVisibilityFlagSQL = `(feed_visibility->>'visible')::boolean`
-const catalogVisibleSQL = `COALESCE(` + catalogVisibilityFlagSQL + `, false)`
-const catalogHiddenPayloadSQL = `'{"status":"hidden"}'::jsonb`
-const catalogCardPayloadSQL = `CASE WHEN ` + catalogVisibilityFlagSQL + `
-	THEN jsonb_strip_nulls(jsonb_build_object(
-	    'name', left(payload->>'name',256), 'title', left(payload->>'title',256), 'status', payload->>'status'))
-	ELSE ` + catalogHiddenPayloadSQL + ` END`
+var events = table.OutboxEvents.FromSchema("")
+
+const claimLeaseSeconds = 30
+
+var hiddenPayload = pg.CAST(pg.Text(`{"status":"hidden"}`)).AS("jsonb")
+
+func catalogUpdates(eventType, aggregateType pg.StringExpression) pg.BoolExpression {
+	prefix := pg.Text("catalog.").CONCAT(aggregateType)
+
+	return eventType.IN(prefix.CONCAT(pg.Text(".created")), prefix.CONCAT(pg.Text(".updated")))
+}
+
+func jsonText(column pg.StringExpression, key string) pg.StringExpression {
+	return pg.StringExp(pg.BinaryOperator(column, pg.Text(key), "->>"))
+}
+
+func visibleFlag(visibility pg.StringExpression) pg.BoolExpression {
+	return pg.CAST(jsonText(visibility, "visible")).AS_BOOL()
+}
+
+func catalogCardPayload(payload pg.StringExpression, visible pg.BoolExpression) pg.Expression {
+	card := pg.Func("jsonb_build_object",
+		pg.Text("name"), pg.LEFT(jsonText(payload, "name"), pg.Int32(256)),
+		pg.Text("title"), pg.LEFT(jsonText(payload, "title"), pg.Int32(256)),
+		pg.Text("status"), jsonText(payload, "status"))
+
+	return pg.CASE().WHEN(visible).THEN(pg.Func("jsonb_strip_nulls", card)).ELSE(hiddenPayload)
+}
 
 func catalogActivityType(eventType, aggregateType string, visible bool) string {
 	prefix := "catalog." + aggregateType + "."
@@ -75,25 +98,7 @@ func (o *CatalogOutbox) FetchPending(ctx context.Context, limit int) ([]parker.O
 		return nil, nil
 	}
 	limit = min(100, limit)
-	rows, err := o.pool.Query(ctx, `
-		WITH due AS (
-			SELECT id FROM outbox_events
-			WHERE published_at IS NULL AND COALESCE(lease_until, next_attempt_at) <= statement_timestamp()
-			ORDER BY COALESCE(lease_until, next_attempt_at), occurred_at, id
-			LIMIT $1 FOR UPDATE SKIP LOCKED
-		), claimed AS (
-			UPDATE outbox_events AS e SET claim_token=gen_random_uuid(),
-				lease_until=statement_timestamp()+interval '30 seconds'
-			FROM due WHERE e.id=due.id RETURNING e.*
-		)
-		SELECT id::text, event_type, occurred_at, actor_user_id::text,
-		       aggregate_type, aggregate_id::text,
-		       CASE WHEN `+catalogUpdateSQL+` THEN `+catalogCardPayloadSQL+` ELSE payload END,
-		       catalog_revision, aggregate_version, graph_change, feed_visibility,
-		       `+catalogVisibleSQL+`,
-		       claim_token::text, lease_until, attempts
-		FROM claimed
-		ORDER BY occurred_at, id`, limit)
+	rows, err := db.Query(ctx, o.pool, claimPending(limit))
 	if err != nil {
 		return nil, fmt.Errorf("catalog outbox fetch: %w", err)
 	}
@@ -146,6 +151,37 @@ func (o *CatalogOutbox) FetchPending(ctx context.Context, limit int) ([]parker.O
 	return records, rows.Err()
 }
 
+func claimPending(limit int) pg.Statement {
+	t := events
+	now := db.StatementTime()
+	dueAt := pg.TimestampzExp(pg.COALESCE(t.LeaseUntil, t.NextAttemptAt))
+	due := pg.CTE("due").AS(t.SELECT(t.ID).
+		WHERE(t.PublishedAt.IS_NULL().AND(dueAt.LT_EQ(now))).
+		ORDER_BY(dueAt.ASC(), t.OccurredAt.ASC(), t.ID.ASC()).LIMIT(int64(limit)).
+		FOR(pg.UPDATE().SKIP_LOCKED()))
+
+	e := t.AS("e")
+	claim := e.UPDATE(e.ClaimToken, e.LeaseUntil).
+		SET(pg.Func("gen_random_uuid"), now.ADD(pg.INTERVAL(claimLeaseSeconds, pg.SECOND))).
+		FROM(due).WHERE(e.ID.EQ(t.ID.From(due))).RETURNING(
+		e.ID, e.EventType, e.OccurredAt, e.ActorUserID, e.AggregateType, e.AggregateID, e.Payload,
+		e.CatalogRevision, e.AggregateVersion, e.GraphChange, e.FeedVisibility, e.ClaimToken, e.LeaseUntil, e.Attempts)
+	claimed := pg.CTE("claimed").AS(claim)
+	payload, visibility := e.Payload.From(claimed), e.FeedVisibility.From(claimed)
+	visible := visibleFlag(visibility)
+	eventType, aggregateType := e.EventType.From(claimed), e.AggregateType.From(claimed)
+	safePayload := pg.CASE().WHEN(catalogUpdates(eventType, aggregateType)).
+		THEN(catalogCardPayload(payload, visible)).ELSE(payload)
+	reply := claimed.SELECT(pg.CAST(e.ID.From(claimed)).AS_TEXT(), eventType, e.OccurredAt.From(claimed),
+		pg.CAST(e.ActorUserID.From(claimed)).AS_TEXT(), aggregateType, pg.CAST(e.AggregateID.From(claimed)).AS_TEXT(),
+		safePayload, e.CatalogRevision.From(claimed), e.AggregateVersion.From(claimed), e.GraphChange.From(claimed),
+		visibility, pg.COALESCE(visible, pg.Bool(false)), pg.CAST(e.ClaimToken.From(claimed)).AS_TEXT(),
+		e.LeaseUntil.From(claimed), e.Attempts.From(claimed)).
+		ORDER_BY(e.OccurredAt.From(claimed).ASC(), e.ID.From(claimed).ASC())
+
+	return pg.WITH(due, claimed)(reply)
+}
+
 // MarkSent оставлен для интерфейса Parker; запись подтверждается только с токеном.
 func (o *CatalogOutbox) MarkSent(ctx context.Context, ids []string) error {
 	if len(ids) != 0 {
@@ -177,12 +213,18 @@ func (o *CatalogOutbox) finishClaim(ctx context.Context, rec parker.OutboxRecord
 	if rec.ClaimToken == "" {
 		return ErrClaimLost
 	}
-	tag, err := o.pool.Exec(ctx, `
-		UPDATE outbox_events SET attempts=attempts+1, claim_token=NULL, lease_until=NULL,
-			published_at=CASE WHEN $3 THEN statement_timestamp() END,
-			next_attempt_at=CASE WHEN $3 THEN next_attempt_at ELSE statement_timestamp()+$4::bigint*interval '1 microsecond' END
-		WHERE id=$1 AND claim_token=$2 AND lease_until>statement_timestamp() AND published_at IS NULL`,
-		rec.ID, rec.ClaimToken, sent, retry.Microseconds())
+	t := events
+	now := db.StatementTime()
+	published := pg.NULL
+	var next pg.Expression = now.ADD(pg.INTERVAL(1, pg.MICROSECOND).MUL(pg.Int64(retry.Microseconds())))
+	if sent {
+		published, next = now, t.NextAttemptAt
+	}
+	statement := t.UPDATE(t.Attempts, t.ClaimToken, t.LeaseUntil, t.PublishedAt, t.NextAttemptAt).
+		SET(t.Attempts.ADD(pg.Int32(1)), pg.NULL, pg.NULL, published, next).
+		WHERE(t.ID.EQ(db.UUID(rec.ID)).AND(t.ClaimToken.EQ(db.UUID(rec.ClaimToken))).
+			AND(t.LeaseUntil.GT(now)).AND(t.PublishedAt.IS_NULL()))
+	tag, err := db.Exec(ctx, o.pool, statement)
 	if err != nil {
 		return fmt.Errorf("catalog outbox finish claim: %w", err)
 	}

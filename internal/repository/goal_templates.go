@@ -7,19 +7,33 @@ import (
 	"net/http"
 	"slices"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	db "github.com/overmindv/entities/internal/adapter/postgres"
+	"github.com/overmindv/entities/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/entities/internal/apperror"
 	"github.com/overmindv/entities/internal/domain"
 )
 
-const goalTemplateSelect = `
-	SELECT t.id::text, t.program_id::text, v.version, v.catalog_revision, v.published_at, v.title, v.description,
-	       (SELECT jsonb_agg(jsonb_build_object('topic_id', g.topic_id, 'target_score_bps', g.target_score_bps)
-	                         ORDER BY g.position)
-	        FROM program_goal_template_targets g WHERE g.template_id=v.template_id AND g.version=v.version)
-	FROM program_goal_templates t JOIN program_goal_template_versions v ON v.template_id=t.id
-`
+var (
+	goalTemplates = table.ProgramGoalTemplates.FromSchema("")
+	goalVersions  = table.ProgramGoalTemplateVersions.FromSchema("")
+	goalTargets   = table.ProgramGoalTemplateTargets.FromSchema("")
+)
+
+func selectGoalTemplate() pg.SelectStatement {
+	t, v, g := goalTemplates, goalVersions, goalTargets
+	target := pg.Func("jsonb_build_object", pg.Text("topic_id"), g.TopicID, pg.Text("target_score_bps"), g.TargetScoreBps)
+	// В Jet нет ORDER BY внутри аргументов jsonb_agg.
+	ordered := pg.CustomExpression(target, pg.Token("ORDER BY"), g.Position)
+	targets := g.SELECT(pg.Func("jsonb_agg", ordered)).
+		WHERE(g.TemplateID.EQ(v.TemplateID).AND(g.Version.EQ(v.Version)))
+
+	return t.INNER_JOIN(v, v.TemplateID.EQ(t.ID)).
+		SELECT(pg.CAST(t.ID).AS_TEXT(), pg.CAST(t.ProgramID).AS_TEXT(), v.Version, v.CatalogRevision,
+			v.PublishedAt, v.Title, v.Description, targets)
+}
 
 func (r *Postgres) PublishGoalTemplate(ctx context.Context, programID, templateID, actorID string, version int64, input domain.GoalTemplateInput) (domain.GoalTemplateVersion, bool, error) {
 	var result domain.GoalTemplateVersion
@@ -45,9 +59,10 @@ func (r *Postgres) PublishGoalTemplate(ctx context.Context, programID, templateI
 func publishGoalTemplate(ctx context.Context, tx pgx.Tx, programID, templateID, actorID string, version int64, input domain.GoalTemplateInput) (domain.GoalTemplateVersion, bool, error) {
 	var owner string
 	var latest int64
-	err := tx.QueryRow(ctx, `
-		SELECT program_id::text, latest_version FROM program_goal_templates WHERE id=$1 FOR UPDATE`,
-		templateID).Scan(&owner, &latest)
+	t := goalTemplates
+	lock := t.SELECT(pg.CAST(t.ProgramID).AS_TEXT(), t.LatestVersion).
+		WHERE(t.ID.EQ(db.UUID(templateID))).FOR(pg.UPDATE())
+	err := db.QueryRow(ctx, tx, lock).Scan(&owner, &latest)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:
@@ -70,10 +85,8 @@ func publishGoalTemplate(ctx context.Context, tx pgx.Tx, programID, templateID, 
 	}
 
 	topicIDs := make([]string, len(input.TargetTopics))
-	scores := make([]int, len(input.TargetTopics))
 	for i, target := range input.TargetTopics {
 		topicIDs[i] = target.TopicID
-		scores[i] = target.TargetScoreBPS
 	}
 	if validateErr := validateGoalTemplateGraph(ctx, tx, programID, topicIDs); validateErr != nil {
 		return domain.GoalTemplateVersion{}, false, validateErr
@@ -83,11 +96,13 @@ func publishGoalTemplate(ctx context.Context, tx pgx.Tx, programID, templateID, 
 		return domain.GoalTemplateVersion{}, false, err
 	}
 
+	var head pg.Statement
 	if latest == 0 {
-		_, err = tx.Exec(ctx, `INSERT INTO program_goal_templates (id, program_id, latest_version) VALUES ($1,$2,$3)`, templateID, programID, version)
+		head = t.INSERT(t.ID, t.ProgramID, t.LatestVersion).VALUES(templateID, programID, version)
 	} else {
-		_, err = tx.Exec(ctx, `UPDATE program_goal_templates SET latest_version=$2 WHERE id=$1`, templateID, version)
+		head = t.UPDATE(t.LatestVersion).SET(version).WHERE(t.ID.EQ(db.UUID(templateID)))
 	}
+	_, err = db.Exec(ctx, tx, head)
 	if err != nil {
 		return domain.GoalTemplateVersion{}, false, err
 	}
@@ -95,18 +110,21 @@ func publishGoalTemplate(ctx context.Context, tx pgx.Tx, programID, templateID, 
 	result := domain.GoalTemplateVersion{
 		ID: templateID, ProgramID: programID, Version: version, CatalogRevision: revision, GoalTemplateInput: input,
 	}
-	if insertErr := tx.QueryRow(ctx, `
-		INSERT INTO program_goal_template_versions (template_id, version, title, description, catalog_revision, published_by)
-		VALUES ($1,$2,$3,$4,$5,$6) RETURNING published_at`,
-		templateID, version, input.Title, input.Description, revision, actorID).Scan(&result.PublishedAt); insertErr != nil {
+	v := goalVersions
+	insertVersion := v.INSERT(v.TemplateID, v.Version, v.Title, v.Description, v.CatalogRevision, v.PublishedBy).
+		VALUES(templateID, version, input.Title, input.Description, revision, actorID).RETURNING(v.PublishedAt)
+	if insertErr := db.QueryRow(ctx, tx, insertVersion).Scan(&result.PublishedAt); insertErr != nil {
 		return domain.GoalTemplateVersion{}, false, insertErr
 	}
-	if _, insertErr := tx.Exec(ctx, `
-		INSERT INTO program_goal_template_targets (template_id, version, topic_id, position, target_score_bps)
-		SELECT $1, $2, x.topic_id, x.ordinality-1, x.score
-		FROM unnest($3::text[]::uuid[], $4::integer[]) WITH ORDINALITY AS x(topic_id, score, ordinality)`,
-		templateID, version, topicIDs, scores); insertErr != nil {
-		return domain.GoalTemplateVersion{}, false, insertErr
+	if len(input.TargetTopics) != 0 {
+		g := goalTargets
+		insertTargets := g.INSERT(g.TemplateID, g.Version, g.TopicID, g.Position, g.TargetScoreBps)
+		for position, target := range input.TargetTopics {
+			insertTargets.VALUES(templateID, version, target.TopicID, position, target.TargetScoreBPS)
+		}
+		if _, insertErr := db.Exec(ctx, tx, insertTargets); insertErr != nil {
+			return domain.GoalTemplateVersion{}, false, insertErr
+		}
 	}
 
 	return result, true, nil
@@ -115,7 +133,9 @@ func publishGoalTemplate(ctx context.Context, tx pgx.Tx, programID, templateID, 
 func lockGoalTemplateRevision(ctx context.Context, tx pgx.Tx) (int64, error) {
 	var revision int64
 	// Каталог обновляет ревизию перед коммитом. Repeatable Read не пропустит смену ревизии.
-	err := tx.QueryRow(ctx, `SELECT revision FROM catalog_clock WHERE singleton FOR SHARE`).Scan(&revision)
+	clock := table.CatalogClock.FromSchema("")
+	statement := clock.SELECT(clock.Revision).WHERE(clock.Singleton).FOR(pg.SHARE())
+	err := db.QueryRow(ctx, tx, statement).Scan(&revision)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "40001" {
 		return 0, apperror.New(apperror.GoalTemplateCatalogMoved, "каталог изменился, повторите публикацию", http.StatusConflict)
@@ -132,21 +152,21 @@ func (r *Postgres) GoalTemplateVersion(ctx context.Context, id string, version i
 	return readGoalTemplate(ctx, r.pool, id, version)
 }
 
-type goalTemplateQuerier interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}
-
-func readGoalTemplate(ctx context.Context, db goalTemplateQuerier, id string, version int64) (domain.GoalTemplateVersion, error) {
-	result, err := scanGoalTemplate(db.QueryRow(ctx, goalTemplateSelect+`WHERE t.id=$1 AND v.version=$2`, id, version))
+func readGoalTemplate(ctx context.Context, queries db.RowQuerier, id string, version int64) (domain.GoalTemplateVersion, error) {
+	statement := selectGoalTemplate().WHERE(goalTemplates.ID.EQ(db.UUID(id)).AND(goalVersions.Version.EQ(pg.Int64(version))))
+	result, err := scanGoalTemplate(db.QueryRow(ctx, queries, statement))
 
 	return result, translateNotFound(err, apperror.GoalTemplateNotFound)
 }
 
 func (r *Postgres) ListGoalTemplates(ctx context.Context, programID, after string, limit int) (domain.GoalTemplatePage, error) {
-	rows, err := r.pool.Query(ctx, goalTemplateSelect+`
-		WHERE t.program_id=$1 AND t.id>$2 AND v.version=t.latest_version
-		  AND EXISTS (SELECT 1 FROM catalog_public_programs p WHERE p.id=$1)
-		ORDER BY t.id LIMIT $3`, programID, after, limit+1)
+	t, v := goalTemplates, goalVersions
+	program := db.UUID(programID)
+	visible := pg.EXISTS(publicPrograms.SELECT(pg.Int32(1)).WHERE(programs.ID.EQ(program)))
+	statement := selectGoalTemplate().
+		WHERE(t.ProgramID.EQ(program).AND(t.ID.GT(db.UUID(after))).AND(v.Version.EQ(t.LatestVersion)).AND(visible)).
+		ORDER_BY(t.ID.ASC()).LIMIT(int64(limit + 1))
+	rows, err := db.Query(ctx, r.pool, statement)
 	if err != nil {
 		return domain.GoalTemplatePage{}, err
 	}

@@ -8,8 +8,11 @@ import (
 	"errors"
 	"math"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	db "github.com/overmindv/entities/internal/adapter/postgres"
+	"github.com/overmindv/entities/internal/adapter/postgres/generated/table"
 )
 
 const (
@@ -113,7 +116,9 @@ func (k graphKey) cursor(watermark int64) string {
 
 func (s *Store) ResolveWatermark(ctx context.Context, requested *int64) (int64, error) {
 	var current int64
-	if err := s.pool.QueryRow(ctx, "SELECT revision FROM catalog_clock WHERE singleton").Scan(&current); err != nil {
+	clock := table.CatalogClock.FromSchema("")
+	statement := clock.SELECT(clock.Revision).WHERE(clock.Singleton)
+	if err := db.QueryRow(ctx, s.pool, statement).Scan(&current); err != nil {
 		return 0, err
 	}
 	if requested == nil {
@@ -125,14 +130,6 @@ func (s *Store) ResolveWatermark(ctx context.Context, requested *int64) (int64, 
 
 	return *requested, nil
 }
-
-const snapshotSQL = `
-	SELECT kind, topic_id, target_id, valid_from, document
-	FROM catalog_graph_versions
-	WHERE (kind, topic_id, target_id) > ($1, $2, $3)
-	  AND valid_from <= $4 AND (valid_until IS NULL OR valid_until > $4)
-	ORDER BY kind, topic_id, target_id
-	LIMIT $5`
 
 func (s *Store) Snapshot(ctx context.Context, request SnapshotRequest) (SnapshotPage, error) {
 	if request.Limit < 1 || request.Limit > MaxLimit || (request.Cursor != "" && request.Watermark == nil) {
@@ -150,7 +147,14 @@ func (s *Store) Snapshot(ctx context.Context, request SnapshotRequest) (Snapshot
 		return SnapshotPage{}, err
 	}
 	// Версия не меняется между страницами, даже если предыдущие строки уже закрыты новой записью.
-	rows, err := s.pool.Query(ctx, snapshotSQL, int16(key.kind), key.topic.String(), key.target.String(), watermark, request.Limit+1)
+	t := table.CatalogGraphVersions.FromSchema("")
+	cursor := pg.ROW(pg.Int16(int16(key.kind)), db.UUID(key.topic.String()), db.UUID(key.target.String()))
+	visibleOn := t.ValidFrom.LT_EQ(pg.Int64(watermark)).
+		AND(t.ValidUntil.IS_NULL().OR(t.ValidUntil.GT(pg.Int64(watermark))))
+	statement := t.SELECT(t.Kind, t.TopicID, t.TargetID, t.ValidFrom, t.Document).
+		WHERE(pg.ROW(t.Kind, t.TopicID, t.TargetID).GT(cursor).AND(visibleOn)).
+		ORDER_BY(t.Kind.ASC(), t.TopicID.ASC(), t.TargetID.ASC()).LIMIT(int64(request.Limit + 1))
+	rows, err := db.Query(ctx, s.pool, statement)
 	if err != nil {
 		return SnapshotPage{}, err
 	}
@@ -182,13 +186,6 @@ func (s *Store) Snapshot(ctx context.Context, request SnapshotRequest) (Snapshot
 	return page, rows.Err()
 }
 
-const changesSQL = `
-	SELECT id::text, aggregate_version, catalog_revision, graph_change
-	FROM outbox_events
-	WHERE catalog_revision > $1 AND catalog_revision <= $2 AND graph_change IS NOT NULL
-	ORDER BY catalog_revision
-	LIMIT $3`
-
 func (s *Store) Changes(ctx context.Context, request ChangeRequest) (ChangePage, error) {
 	if request.Limit < 1 || request.Limit > MaxLimit || request.After < 0 {
 		return ChangePage{}, ErrInvalidPage
@@ -200,7 +197,12 @@ func (s *Store) Changes(ctx context.Context, request ChangeRequest) (ChangePage,
 	if request.After > watermark {
 		return ChangePage{}, ErrInvalidPage
 	}
-	rows, err := s.pool.Query(ctx, changesSQL, request.After, watermark, request.Limit+1)
+	t := table.OutboxEvents.FromSchema("")
+	statement := t.SELECT(pg.CAST(t.ID).AS_TEXT(), t.AggregateVersion, t.CatalogRevision, t.GraphChange).
+		WHERE(t.CatalogRevision.GT(pg.Int64(request.After)).AND(t.CatalogRevision.LT_EQ(pg.Int64(watermark))).
+			AND(t.GraphChange.IS_NOT_NULL())).
+		ORDER_BY(t.CatalogRevision.ASC()).LIMIT(int64(request.Limit + 1))
+	rows, err := db.Query(ctx, s.pool, statement)
 	if err != nil {
 		return ChangePage{}, err
 	}

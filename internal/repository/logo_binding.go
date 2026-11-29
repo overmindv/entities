@@ -7,24 +7,26 @@ import (
 	"math"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
+	db "github.com/overmindv/entities/internal/adapter/postgres"
+	"github.com/overmindv/entities/internal/adapter/postgres/generated/table"
 	"github.com/overmindv/entities/internal/domain"
 )
 
+var logoIntents = table.UniversityLogoIntents.FromSchema("")
+
 func putLogoBinding(ctx context.Context, tx pgx.Tx, id string, fileID *string, actorID string) error {
-	_, err := tx.Exec(ctx, `
-		INSERT INTO university_logo_intents (id, file_id, actor_user_id, version)
-		VALUES ($1, $2, $3, 1)
-		ON CONFLICT (id) DO UPDATE SET
-		    file_id = EXCLUDED.file_id,
-		    actor_user_id = EXCLUDED.actor_user_id,
-		    version = university_logo_intents.version + 1,
-		    attempts = 0,
-		    next_attempt_at = statement_timestamp(),
-		    claim_token = NULL,
-		    lease_until = NULL,
-		    applied_at = NULL,
-		    updated_at = statement_timestamp()`, id, fileID, actorID)
+	t := logoIntents
+	now := db.StatementTime()
+	statement := t.INSERT(t.ID, t.FileID, t.ActorUserID, t.Version).VALUES(id, fileID, actorID, 1).
+		ON_CONFLICT(t.ID).DO_UPDATE(pg.SET(
+		t.FileID.SET(t.EXCLUDED.FileID), t.ActorUserID.SET(t.EXCLUDED.ActorUserID),
+		t.Version.SET(t.Version.ADD(pg.Int64(1))), t.Attempts.SET(pg.Int32(0)),
+		t.NextAttemptAt.SET(now), t.ClaimToken.SET(pg.StringExp(pg.NULL)), t.LeaseUntil.SET(pg.TimestampzExp(pg.NULL)),
+		t.AppliedAt.SET(pg.TimestampzExp(pg.NULL)), t.UpdatedAt.SET(now),
+	))
+	_, err := db.Exec(ctx, tx, statement)
 	if err != nil {
 		return fmt.Errorf("queue university logo binding: %w", err)
 	}
@@ -42,21 +44,19 @@ func (r *Postgres) ClaimLogoReconciliation(ctx context.Context) (domain.LogoBind
 
 func (r *Postgres) claimLogoBinding(ctx context.Context, applied bool) (domain.LogoBindingIntent, bool, error) {
 	var intent domain.LogoBindingIntent
-	err := r.pool.QueryRow(ctx, `
-		WITH ready AS (
-		    SELECT id FROM university_logo_intents
-		    WHERE (applied_at IS NOT NULL) = $1
-		      AND COALESCE(lease_until, next_attempt_at) <= statement_timestamp()
-		    ORDER BY COALESCE(lease_until, next_attempt_at), id
-		    LIMIT 1 FOR UPDATE SKIP LOCKED
-		)
-		UPDATE university_logo_intents AS i SET
-		    claim_token = gen_random_uuid(),
-		    lease_until = statement_timestamp() + interval '30 seconds',
-		    updated_at = statement_timestamp()
-		FROM ready WHERE i.id = ready.id
-		RETURNING i.id::text, i.file_id::text, i.actor_user_id::text,
-		          i.version, i.claim_token::text, i.attempts`, applied).Scan(
+	t := logoIntents
+	now := db.StatementTime()
+	due := pg.TimestampzExp(pg.COALESCE(t.LeaseUntil, t.NextAttemptAt))
+	ready := pg.CTE("ready").AS(t.SELECT(t.ID).
+		WHERE(t.AppliedAt.IS_NOT_NULL().EQ(pg.Bool(applied)).AND(due.LT_EQ(now))).
+		ORDER_BY(due.ASC(), t.ID.ASC()).LIMIT(1).FOR(pg.UPDATE().SKIP_LOCKED()))
+	i := t.AS("intent")
+	claim := i.UPDATE(i.ClaimToken, i.LeaseUntil, i.UpdatedAt).
+		SET(pg.Func("gen_random_uuid"), now.ADD(pg.INTERVAL(30, pg.SECOND)), now).
+		FROM(ready).WHERE(i.ID.EQ(t.ID.From(ready))).
+		RETURNING(pg.CAST(i.ID).AS_TEXT(), pg.CAST(i.FileID).AS_TEXT(), pg.CAST(i.ActorUserID).AS_TEXT(),
+			i.Version, pg.CAST(i.ClaimToken).AS_TEXT(), i.Attempts)
+	err := db.QueryRow(ctx, r.pool, pg.WITH(ready)(claim)).Scan(
 		&intent.UniversityID, &intent.FileID, &intent.ActorID,
 		&intent.Version, &intent.ClaimToken, &intent.Attempts)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -70,18 +70,14 @@ func (r *Postgres) claimLogoBinding(ctx context.Context, applied bool) (domain.L
 }
 
 func (r *Postgres) CompleteLogoBinding(ctx context.Context, intent domain.LogoBindingIntent) (bool, error) {
-	tag, err := r.pool.Exec(ctx, `
-		UPDATE university_logo_intents SET
-		    applied_at = statement_timestamp(),
-		    next_attempt_at = statement_timestamp() + CASE
-		        WHEN applied_at IS NULL THEN interval '1 minute'
-		        ELSE interval '24 hours'
-		    END,
-		    attempts = 0,
-		    claim_token = NULL,
-		    lease_until = NULL,
-		    updated_at = statement_timestamp()
-		WHERE id = $1 AND version = $2 AND claim_token = $3`, intent.UniversityID, intent.Version, intent.ClaimToken)
+	t := logoIntents
+	now := db.StatementTime()
+	delay := pg.IntervalExp(pg.CASE().WHEN(t.AppliedAt.IS_NULL()).
+		THEN(pg.INTERVAL(1, pg.MINUTE)).ELSE(pg.INTERVAL(24, pg.HOUR)))
+	statement := t.UPDATE(t.AppliedAt, t.NextAttemptAt, t.Attempts, t.ClaimToken, t.LeaseUntil, t.UpdatedAt).
+		SET(now, now.ADD(delay), 0, pg.NULL, pg.NULL, now).
+		WHERE(matchLogoClaim(intent))
+	tag, err := db.Exec(ctx, r.pool, statement)
 	if err != nil {
 		return false, fmt.Errorf("complete university logo binding: %w", err)
 	}
@@ -93,17 +89,13 @@ func (r *Postgres) RepairLogoBinding(ctx context.Context, intent domain.LogoBind
 	if observedVersion < 0 || max(intent.Version, observedVersion) == math.MaxInt64 {
 		return false, errors.New("invalid media logo binding version")
 	}
-	tag, err := r.pool.Exec(ctx, `
-		UPDATE university_logo_intents SET
-		    version = GREATEST(version, $4::bigint) + 1,
-		    attempts = 0,
-		    next_attempt_at = statement_timestamp(),
-		    claim_token = NULL,
-		    lease_until = NULL,
-		    applied_at = NULL,
-		    updated_at = statement_timestamp()
-		WHERE id = $1 AND version = $2 AND claim_token = $3`,
-		intent.UniversityID, intent.Version, intent.ClaimToken, observedVersion)
+	t := logoIntents
+	now := db.StatementTime()
+	version := pg.IntExp(pg.GREATEST(t.Version, pg.Int64(observedVersion))).ADD(pg.Int64(1))
+	statement := t.UPDATE(t.Version, t.Attempts, t.NextAttemptAt, t.ClaimToken, t.LeaseUntil, t.AppliedAt, t.UpdatedAt).
+		SET(version, 0, now, pg.NULL, pg.NULL, pg.NULL, now).
+		WHERE(matchLogoClaim(intent))
+	tag, err := db.Exec(ctx, r.pool, statement)
 	if err != nil {
 		return false, fmt.Errorf("queue repaired university logo binding: %w", err)
 	}
@@ -112,18 +104,24 @@ func (r *Postgres) RepairLogoBinding(ctx context.Context, intent domain.LogoBind
 }
 
 func (r *Postgres) RetryLogoBinding(ctx context.Context, intent domain.LogoBindingIntent, delay time.Duration) (bool, error) {
-	tag, err := r.pool.Exec(ctx, `
-		UPDATE university_logo_intents SET
-		    attempts = LEAST(attempts + 1, 30),
-		    next_attempt_at = statement_timestamp() + ($4::bigint * interval '1 millisecond'),
-		    claim_token = NULL,
-		    lease_until = NULL,
-		    updated_at = statement_timestamp()
-		WHERE id = $1 AND version = $2 AND claim_token = $3`,
-		intent.UniversityID, intent.Version, intent.ClaimToken, delay.Milliseconds())
+	t := logoIntents
+	now := db.StatementTime()
+	attempts := pg.LEAST(t.Attempts.ADD(pg.Int32(1)), pg.Int32(30))
+	backoff := pg.INTERVAL(1, pg.MILLISECOND).MUL(pg.Int64(delay.Milliseconds()))
+	statement := t.UPDATE(t.Attempts, t.NextAttemptAt, t.ClaimToken, t.LeaseUntil, t.UpdatedAt).
+		SET(attempts, now.ADD(backoff), pg.NULL, pg.NULL, now).
+		WHERE(matchLogoClaim(intent))
+	tag, err := db.Exec(ctx, r.pool, statement)
 	if err != nil {
 		return false, fmt.Errorf("retry university logo binding: %w", err)
 	}
 
 	return tag.RowsAffected() == 1, nil
+}
+
+func matchLogoClaim(intent domain.LogoBindingIntent) pg.BoolExpression {
+	t := logoIntents
+
+	return t.ID.EQ(db.UUID(intent.UniversityID)).AND(t.Version.EQ(pg.Int64(intent.Version))).
+		AND(t.ClaimToken.EQ(db.UUID(intent.ClaimToken)))
 }
