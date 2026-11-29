@@ -1,0 +1,17 @@
+name: entities-jet
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: entities_jet_test
+      POSTGRES_USER: entities_jet_test
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:55450:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U entities_jet_test -d entities_jet_test"]
+      interval: 1s
+      timeout: 3s
+      retries: 30

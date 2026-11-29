@@ -80,6 +80,20 @@ jobs:
           go run ./cmd/entities migrate --dir migrations up
           ENTITIES_TEST_DSN="$DATABASE_URL" go test -race ./internal/repository -run '^TestCatalogOutboxKafkaRecovery$' -count=1
 
+  jet:
+    name: Jet schema drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: make jet-db
+      - run: make jet-check
+        env:
+          JET_DATABASE_DSN: postgres://entities_jet_test@127.0.0.1:55450/entities_jet_test?sslmode=disable
+
   build:
     name: Build
     runs-on: ubuntu-latest
