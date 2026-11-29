@@ -227,14 +227,29 @@ HTTP API entities является внутренним API для api-gateway. 
 при отправке. У закрытого объекта в `payload` нет названия. Внутренний
 `graph_change` не используется для показа карточек в ленте.
 
-## Jet: общая конвенция OVM-341
+## Jet для каталога
 
-Jet закреплён в `go.mod` на `v2.15.0`; CLI объявлен через `tool` и запускается
-командой `go tool jet`. Это сохраняет версию при `go mod tidy` до переноса SQL.
-Перевод repository на сгенерированные таблицы выполняется отдельно в OVM-346.
-Модели читаются из live-схемы БД владельца после миграций, коммитятся и не
-редактируются вручную. Целевой каталог: `internal/adapter/postgres/generated`.
-Сервисный `make jet-generate` и drift gate добавляются при переносе SQL;
-в OVM-341 рабочий эталон генерации и `make jet-check` реализованы в Parker.
+Jet и команда `go tool jet` закреплены на `v2.15.0`. Типизированные
+таблицы, представления, перечисления и модели создаются по схеме Entities
+в `internal/adapter/postgres/generated`. Файлы генератора коммитятся
+вместе с изменениями схемы.
 
-Порядок генерации и проверки дрейфа: [конвенция Jet](https://github.com/overmindv/docs/blob/main/architecture/jet-generation.md).
+```sh
+make jet-db
+export JET_DATABASE_DSN='postgres://entities_jet_test@127.0.0.1:55450/entities_jet_test?sslmode=disable'
+make jet-generate
+make jet-check
+```
+
+`make jet-db` поднимает выделенную PostgreSQL 18 на loopback и применяет
+миграции схемы без загрузки пилотного каталога. Передавайте DSN генератору
+через окружение. `JET_SCHEMA` по умолчанию равен `public`,
+`JET_OUTPUT_DIR` позволяет выбрать каталог для сравнения или генерации.
+Для установки подходит пустой каталог или каталог только с файлами Jet.
+Проверку дрейфа запускает Entities CI.
+
+Запросы формируются из generated-таблиц и представлений с `FromSchema("")`.
+Их SQL и аргументы выполняет pgx в существующем пуле и транзакциях.
+Архитектура хранилища и допустимые PostgreSQL-выражения описаны в
+[документации каталога](docs/catalog-storage.md).
+Общий порядок генерации описан в [конвенции Jet](https://github.com/overmindv/docs/blob/main/architecture/jet-generation.md).
