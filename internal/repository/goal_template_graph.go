@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
+	db "github.com/overmindv/entities/internal/adapter/postgres"
 	"github.com/overmindv/entities/internal/apperror"
 )
 
@@ -18,13 +20,14 @@ func validateGoalTemplateGraph(ctx context.Context, tx pgx.Tx, programID string,
 	if err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `
-		SELECT t.id::text, p.prerequisite_topic_id::text
-		FROM unnest($1::text[]::uuid[]) AS t(id)
-		CROSS JOIN LATERAL (
-		    SELECT prerequisite_topic_id FROM topic_prerequisites WHERE topic_id=t.id OFFSET 0
-		) p
-		LIMIT $2`, topics, maxGoalTemplateGraphEdges+1)
+	ids := pg.SELECT(unnestTopicIDs(topics).AS("id")).AsTable("targets")
+	id := pg.StringColumn("id").From(ids)
+	edge := prerequisites
+	dependencies := goalTemplateDependencies(id)
+	statement := ids.CROSS_JOIN(dependencies).
+		SELECT(pg.CAST(id).AS_TEXT(), pg.CAST(edge.PrerequisiteTopicID.From(dependencies)).AS_TEXT()).
+		LIMIT(maxGoalTemplateGraphEdges + 1)
+	rows, err := db.Query(ctx, tx, statement)
 	if err != nil {
 		return err
 	}
@@ -74,24 +77,22 @@ func validateGoalTemplateGraph(ctx context.Context, tx pgx.Tx, programID string,
 }
 
 func goalTemplateGraphTopics(ctx context.Context, tx pgx.Tx, programID string, targets []string) ([]string, error) {
-	rows, err := tx.Query(ctx, `
-		WITH RECURSIVE reachable(id) AS (
-		    SELECT unnest($2::text[]::uuid[])
-		    UNION
-		    SELECT p.prerequisite_topic_id FROM reachable r
-		    CROSS JOIN LATERAL (
-		        SELECT prerequisite_topic_id FROM topic_prerequisites WHERE topic_id=r.id OFFSET 0
-		    ) p
-		), bounded AS MATERIALIZED (
-		    SELECT id FROM reachable LIMIT $3
-		)
-		SELECT b.id::text, COALESCE(v.active, false)
-		FROM bounded b
-		LEFT JOIN LATERAL (
-		    SELECT true AS active FROM catalog_public_topics t JOIN courses c ON c.id=t.course_id
-		    WHERE t.id=b.id AND c.program_id=$1
-		    LIMIT 1
-		) v ON true`, programID, targets, maxGoalTemplateGraphTopics+1)
+	id := pg.StringColumn("id")
+	reachable := pg.CTE("reachable", id)
+	dependencies := goalTemplateDependencies(id)
+	reachable.AS(pg.SELECT(unnestTopicIDs(targets)).
+		UNION(reachable.CROSS_JOIN(dependencies).SELECT(prerequisites.PrerequisiteTopicID.From(dependencies))))
+
+	// LIMIT ограничивает обход до проверки доступности каждой темы.
+	bounded := reachable.SELECT(id).LIMIT(maxGoalTemplateGraphTopics + 1).AsTable("bounded")
+	boundedID := id.From(bounded)
+	available := pg.LATERAL(publicTopics.INNER_JOIN(courses, courses.ID.EQ(topics.CourseID)).
+		SELECT(pg.Bool(true).AS("active")).
+		WHERE(topics.ID.EQ(boundedID).AND(courses.ProgramID.EQ(db.UUID(programID)))).LIMIT(1)).AS("available")
+	active := pg.BoolColumn("active").From(available)
+	statement := pg.WITH_RECURSIVE(reachable)(bounded.LEFT_JOIN(available, pg.Bool(true)).
+		SELECT(pg.CAST(boundedID).AS_TEXT(), pg.COALESCE(active, pg.Bool(false))))
+	rows, err := db.Query(ctx, tx, statement)
 	if err != nil {
 		return nil, err
 	}
@@ -110,6 +111,16 @@ func goalTemplateGraphTopics(ctx context.Context, tx pgx.Tx, programID string, t
 	}
 
 	return topics, rows.Err()
+}
+
+func unnestTopicIDs(ids []string) pg.Expression {
+	return pg.Func("unnest", pg.CAST(pg.CAST(db.Param(ids)).AS_TEXT_ARRAY()).AS("uuid[]"))
+}
+
+func goalTemplateDependencies(id pg.StringExpression) pg.SelectTable {
+	edge := prerequisites
+	// OFFSET сохраняет поиск по индексу для каждой посещённой темы.
+	return pg.LATERAL(edge.SELECT(edge.PrerequisiteTopicID).WHERE(edge.TopicID.EQ(id)).OFFSET(0)).AS("dependencies")
 }
 
 func invalidGoalTemplateGraph() error {
