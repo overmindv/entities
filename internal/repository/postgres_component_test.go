@@ -62,6 +62,39 @@ func TestListUniversitiesSearchIsCaseInsensitive(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // тест использует общую component-БД
+func TestListUniversitiesFiltersStatus(t *testing.T) {
+	store := New(testCatalogPool(t, ""))
+	ctx := t.Context()
+	actor, label := uuid.NewString(), uuid.NewString()
+	active, err := store.CreateUniversity(ctx, domain.University{
+		Name: label + " active", Status: domain.StatusActive, CreatedBy: actor,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden, err := store.CreateUniversity(ctx, domain.University{
+		Name: label + " hidden", Status: domain.StatusHidden, CreatedBy: actor,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = store.DeleteUniversity(context.Background(), active.ID, actor)
+		_ = store.DeleteUniversity(context.Background(), hidden.ID, actor)
+	})
+
+	items, err := store.ListUniversities(ctx, domain.ListOptions{
+		Search: label, Status: string(domain.StatusActive), Limit: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].ID != active.ID {
+		t.Fatalf("active status returned unexpected universities: %+v", items)
+	}
+}
+
 //nolint:paralleltest // тест блокирует таблицу общей component-БД
 func TestPostgresCatalogOutboxRollback(t *testing.T) {
 	ctx := t.Context()

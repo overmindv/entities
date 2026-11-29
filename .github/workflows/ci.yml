@@ -90,7 +90,9 @@ jobs:
           go-version-file: go.mod
           cache: true
       - run: make jet-db
-      - run: make jet-check
+      - run: |
+          make jet-check
+          sh tests/contract/jet_output_guard_test.sh
         env:
           JET_DATABASE_DSN: postgres://entities_jet_test@127.0.0.1:55450/entities_jet_test?sslmode=disable
 
