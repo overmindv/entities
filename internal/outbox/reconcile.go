@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	db "github.com/overmindv/entities/internal/adapter/postgres"
+	"github.com/overmindv/entities/internal/adapter/postgres/generated/table"
 )
 
 const MaxReconcilePage = 1000
@@ -30,17 +33,21 @@ func Reconcile(ctx context.Context, pool *pgxpool.Pool, after int64, limit int) 
 	}
 	report := Report{After: after, Through: after}
 	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, "SELECT revision FROM catalog_clock WHERE singleton").Scan(&report.Head); err != nil {
+		clock := table.CatalogClock.FromSchema("")
+		revision := clock.SELECT(clock.Revision).WHERE(clock.Singleton)
+		if err := db.QueryRow(ctx, tx, revision).Scan(&report.Head); err != nil {
 			return err
 		}
 		if report.After > report.Head {
 			return ErrReconcileBounds
 		}
-		rows, err := tx.Query(ctx, `
-			SELECT catalog_revision, published_at IS NOT NULL,
-			       COALESCE(lease_until>statement_timestamp(),false), next_attempt_at>statement_timestamp()
-			FROM outbox_events WHERE catalog_revision>$1
-			ORDER BY catalog_revision LIMIT $2`, after, limit)
+		t := events
+		now := db.StatementTime()
+		statement := t.SELECT(t.CatalogRevision, t.PublishedAt.IS_NOT_NULL(),
+			pg.COALESCE(t.LeaseUntil.GT(now), pg.Bool(false)), t.NextAttemptAt.GT(now)).
+			WHERE(t.CatalogRevision.GT(pg.Int64(after))).
+			ORDER_BY(t.CatalogRevision.ASC()).LIMIT(int64(limit))
+		rows, err := db.Query(ctx, tx, statement)
 		if err != nil {
 			return err
 		}

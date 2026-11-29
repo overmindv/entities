@@ -7,8 +7,10 @@ import (
 	"strings"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	db "github.com/overmindv/entities/internal/adapter/postgres"
 	"github.com/overmindv/entities/internal/catalogsnapshot"
 )
 
@@ -49,16 +51,22 @@ const catalogTopicKind = "topic"
 const catalogPrerequisiteAdded = "catalog.topic.prerequisite.added"
 
 // Проверяем все версии, включая события пререквизитов, чтобы не пропустить барьер при потере строки.
-const feedChangesSQL = `
-	SELECT catalog_revision, aggregate_version, id::text, event_type, occurred_at,
-	       actor_user_id::text, aggregate_type, aggregate_id::text,
-	       CASE WHEN ` + catalogUpdateSQL + ` THEN ` + catalogCardPayloadSQL + ` ELSE ` + catalogHiddenPayloadSQL + ` END,
-	       ` + catalogVisibleSQL + `,
-	       COALESCE((feed_visibility->>'scope_reset')::boolean, false),
-	       CASE WHEN ` + catalogVisibleSQL + ` AND octet_length((feed_visibility->'ancestors')::text) <= $4
-	            THEN feed_visibility->'ancestors' END
-	FROM outbox_events WHERE catalog_revision > $1 AND catalog_revision <= $2
-	ORDER BY catalog_revision LIMIT $3`
+func feedChangesQuery(after, watermark int64, limit int) pg.SelectStatement {
+	t := events
+	visible := visibleFlag(t.FeedVisibility)
+	public := pg.BoolExp(pg.COALESCE(visible, pg.Bool(false)))
+	reset := pg.COALESCE(pg.CAST(jsonText(t.FeedVisibility, "scope_reset")).AS_BOOL(), pg.Bool(false))
+	payload := pg.CASE().WHEN(catalogUpdates(t.EventType, t.AggregateType)).
+		THEN(catalogCardPayload(t.Payload, visible)).ELSE(hiddenPayload)
+	path := pg.BinaryOperator(t.FeedVisibility, pg.Text("ancestors"), "->")
+	pathBytes := pg.IntExp(pg.Func("octet_length", pg.CAST(path).AS_TEXT()))
+	ancestors := pg.CASE().WHEN(public.AND(pathBytes.LT_EQ(pg.Int32(maxFeedAncestorBytes)))).THEN(path)
+
+	return t.SELECT(t.CatalogRevision, t.AggregateVersion, pg.CAST(t.ID).AS_TEXT(), t.EventType, t.OccurredAt,
+		pg.CAST(t.ActorUserID).AS_TEXT(), t.AggregateType, pg.CAST(t.AggregateID).AS_TEXT(), payload, public, reset, ancestors).
+		WHERE(t.CatalogRevision.GT(pg.Int64(after)).AND(t.CatalogRevision.LT_EQ(pg.Int64(watermark)))).
+		ORDER_BY(t.CatalogRevision.ASC()).LIMIT(int64(limit))
+}
 
 func (o *CatalogOutbox) FeedChanges(ctx context.Context, request catalogsnapshot.ChangeRequest) (FeedPage, error) {
 	if request.Limit < 1 || request.Limit > catalogsnapshot.MaxLimit || request.After < 0 {
@@ -71,7 +79,7 @@ func (o *CatalogOutbox) FeedChanges(ctx context.Context, request catalogsnapshot
 	if request.After > watermark {
 		return FeedPage{}, catalogsnapshot.ErrInvalidPage
 	}
-	rows, err := o.pool.Query(ctx, feedChangesSQL, request.After, watermark, request.Limit+1, maxFeedAncestorBytes)
+	rows, err := db.Query(ctx, o.pool, feedChangesQuery(request.After, watermark, request.Limit+1))
 	if err != nil {
 		return FeedPage{}, err
 	}

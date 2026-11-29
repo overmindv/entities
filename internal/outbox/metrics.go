@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"time"
 
+	pg "github.com/go-jet/jet/v2/postgres"
+	db "github.com/overmindv/entities/internal/adapter/postgres"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
@@ -58,11 +60,12 @@ func (m *Monitor) Run(ctx context.Context) error {
 func (m *Monitor) sample(ctx context.Context) {
 	query, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
+	t := events
+	oldest := t.SELECT(t.OccurredAt).WHERE(t.PublishedAt.IS_NULL()).ORDER_BY(t.OccurredAt.ASC()).LIMIT(1)
+	elapsed := pg.BinaryOperator(db.StatementTime(), oldest, "-")
+	statement := pg.SELECT(pg.CAST(pg.GREATEST(pg.Int32(0), pg.EXTRACT(pg.EPOCH, elapsed))).AS_DOUBLE())
 	var seconds float64
-	if err := m.outbox.pool.QueryRow(query, `
-		SELECT GREATEST(0, EXTRACT(EPOCH FROM statement_timestamp() -
-		    (SELECT occurred_at FROM outbox_events WHERE published_at IS NULL ORDER BY occurred_at LIMIT 1)))::float8`).
-		Scan(&seconds); err != nil {
+	if err := db.QueryRow(query, m.outbox.pool, statement).Scan(&seconds); err != nil {
 		m.up.Set(0)
 
 		return

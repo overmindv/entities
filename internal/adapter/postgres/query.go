@@ -43,3 +43,8 @@ func Param(value any) pg.Expression {
 func UUID(value any) pg.StringExpression {
 	return pg.CAST(Param(value)).AS_UUID()
 }
+
+// StatementTime сохраняет единое время PostgreSQL для всех строк запроса.
+func StatementTime() pg.TimestampzExpression {
+	return pg.TimestampzExp(pg.Func("statement_timestamp"))
+}
