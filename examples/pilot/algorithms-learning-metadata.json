@@ -1,6 +1,7 @@
 {
   "course_slug": "algorithms",
-  "status": "editor_review",
+  "status": "approved_for_local_pilot",
+  "approved_by": "leonidlivshits05",
   "topics": [
     {
       "slug": "complexity",
