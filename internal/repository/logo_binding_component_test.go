@@ -11,10 +11,10 @@ import (
 	"github.com/overmindv/entities/internal/domain"
 )
 
-//nolint:paralleltest // Доставщик забирает запись из общей очереди тестовой БД.
+//nolint:paralleltest // Сохраняем последовательность component-набора с миграциями.
 func TestLogoBindingQueue(t *testing.T) {
 	ctx := t.Context()
-	pool := testCatalogPool(t, "")
+	pool := testLogoPool(t)
 	store := New(pool)
 	actor, file := uuid.NewString(), uuid.NewString()
 	university, createErr := store.CreateUniversity(ctx, domain.University{
@@ -102,10 +102,10 @@ func TestLogoBindingQueue(t *testing.T) {
 	assertEmpty()
 }
 
-//nolint:paralleltest // Доставщик забирает запись из общей очереди тестовой БД.
+//nolint:paralleltest // Сохраняем последовательность component-набора с миграциями.
 func TestUniversityLogoMutations(t *testing.T) {
 	ctx := t.Context()
-	store := New(testCatalogPool(t, ""))
+	store := New(testLogoPool(t))
 	actor, firstLogo := uuid.NewString(), uuid.NewString()
 	created, createErr := store.CreateUniversity(ctx, domain.University{
 		Name:       "Logo mutation " + uuid.NewString(),
@@ -185,10 +185,10 @@ func TestUniversityLogoMutations(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // Reconciliation забирает запись из общей очереди тестовой БД.
+//nolint:paralleltest // Сохраняем последовательность component-набора с миграциями.
 func TestUniversityLogoRepair(t *testing.T) {
 	ctx := t.Context()
-	pool := testCatalogPool(t, "")
+	pool := testLogoPool(t)
 	store := New(pool)
 	actor, file, replacement := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	item, createErr := store.CreateUniversity(ctx, domain.University{
