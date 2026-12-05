@@ -16,7 +16,7 @@ func (r *Postgres) universityPage(options domain.ListOptions) pg.Statement {
 		condition = condition.AND(pg.CAST(t.Status).AS_TEXT().EQ(pg.Text(options.Status)))
 	}
 	if options.Search != "" {
-		pattern := pg.LOWER(pg.Text("%" + options.Search + "%"))
+		pattern := pg.LOWER(pg.Text(catalogSearchPattern(options.Search)))
 		condition = condition.AND(pg.LOWER(t.Name).LIKE(pattern).OR(pg.LOWER(t.ShortName).LIKE(pattern)))
 	}
 	condition = catalogAfter(condition, t.Name, t.ID, options)

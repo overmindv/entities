@@ -54,6 +54,8 @@ var (
 
 const aggregateUniversity = "university"
 
+var catalogSearchEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
 func (r *Postgres) catalogRead(base, public pg.Table) pg.Table {
 	if r.publicReads {
 		return public
@@ -75,7 +77,15 @@ func catalogFilter(deleted pg.ColumnTimestampz, status, name pg.ColumnString, op
 }
 
 func catalogSearch(column pg.ColumnString, search string) pg.BoolExpression {
-	return pg.BoolExp(pg.BinaryOperator(column, pg.Text("%"+search+"%"), "ILIKE"))
+	return pg.BoolExp(pg.BinaryOperator(column, pg.Text(catalogSearchPattern(search)), "ILIKE"))
+}
+
+func catalogSearchPattern(search string) string {
+	if strings.ContainsAny(search, `\%_`) {
+		search = catalogSearchEscaper.Replace(search)
+	}
+
+	return "%" + search + "%"
 }
 
 func catalogPage(query pg.SelectStatement, options domain.ListOptions) pg.SelectStatement {
