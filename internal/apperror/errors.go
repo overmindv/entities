@@ -26,6 +26,8 @@ const (
 	TopicPrerequisiteCycle   = "TOPIC_PREREQUISITE_CYCLE"
 	PermissionDenied         = "PERMISSION_DENIED"
 	ValidationError          = "VALIDATION_ERROR"
+	InvalidCatalogCursor     = "INVALID_CATALOG_CURSOR"
+	CatalogCursorKeyTooLarge = "CATALOG_CURSOR_KEY_TOO_LARGE"
 	InternalError            = "INTERNAL_ERROR"
 )
 
