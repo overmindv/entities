@@ -107,6 +107,10 @@ jobs:
           cache: true
       - name: Build service
         run: make build
+      - name: Check Docker build context
+        run: make docker-context-check
+      - name: Build runtime image
+        run: docker buildx build --load --tag entities:ci .
 
   # E2E-CI отключён
   # e2e:
