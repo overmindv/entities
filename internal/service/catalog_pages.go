@@ -119,18 +119,25 @@ func readCatalogPage[T any](ctx context.Context, kind domain.CatalogKind, reques
 }
 
 func catalogScope(kind domain.CatalogKind, parent string, options domain.ListOptions, public bool) (string, error) {
+	var searchMode string
+	if strings.ContainsAny(options.Search, `\%_`) {
+		searchMode = "literal-v1"
+	}
+	// Пустой SearchMode сохраняет прежний fingerprint обычного поиска.
 	data, err := json.Marshal(struct {
-		Kind   domain.CatalogKind
-		Parent string
-		Search string
-		Status string
-		Public bool
+		Kind       domain.CatalogKind
+		Parent     string
+		Search     string
+		Status     string
+		Public     bool
+		SearchMode string `json:",omitempty"`
 	}{
-		Kind:   kind,
-		Parent: parent,
-		Search: options.Search,
-		Status: options.Status,
-		Public: public,
+		Kind:       kind,
+		Parent:     parent,
+		Search:     options.Search,
+		Status:     options.Status,
+		Public:     public,
+		SearchMode: searchMode,
 	})
 	if err != nil {
 		return "", err
