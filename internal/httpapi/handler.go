@@ -103,7 +103,20 @@ func (h *Handler) getUniversity(w http.ResponseWriter, r *http.Request) {
 
 // listUniversities возвращает список университетов с фильтрами.
 func (h *Handler) listUniversities(w http.ResponseWriter, r *http.Request) {
-	result, err := h.readCatalog(w, r).Store().ListUniversities(r.Context(), listOptions(r))
+	catalog := h.readCatalog(w, r)
+	request, keyset, err := h.cursorRequest(r, "")
+	if err != nil {
+		h.writeError(w, err)
+
+		return
+	}
+	if keyset {
+		page, pageErr := catalog.UniversityPage(r.Context(), request)
+		h.respond(w, http.StatusOK, page, pageErr)
+
+		return
+	}
+	result, err := catalog.Store().ListUniversities(r.Context(), listOptions(r))
 	h.respond(w, http.StatusOK, result, err)
 }
 
@@ -164,7 +177,20 @@ func (h *Handler) getProgram(w http.ResponseWriter, r *http.Request) {
 
 // listPrograms возвращает программы университета или backlog-программы.
 func (h *Handler) listPrograms(w http.ResponseWriter, r *http.Request) {
-	result, err := h.readCatalog(w, r).Store().ListPrograms(r.Context(), r.URL.Query().Get("university_id"), listOptions(r))
+	catalog := h.readCatalog(w, r)
+	request, keyset, err := h.cursorRequest(r, "university_id")
+	if err != nil {
+		h.writeError(w, err)
+
+		return
+	}
+	if keyset {
+		page, pageErr := catalog.ProgramPage(r.Context(), request)
+		h.respond(w, http.StatusOK, page, pageErr)
+
+		return
+	}
+	result, err := catalog.Store().ListPrograms(r.Context(), r.URL.Query().Get("university_id"), listOptions(r))
 	h.respond(w, http.StatusOK, result, err)
 }
 
@@ -225,7 +251,20 @@ func (h *Handler) getCourse(w http.ResponseWriter, r *http.Request) {
 
 // listCourses возвращает курсы программы или backlog-курсы.
 func (h *Handler) listCourses(w http.ResponseWriter, r *http.Request) {
-	result, err := h.readCatalog(w, r).Store().ListCourses(r.Context(), r.URL.Query().Get("program_id"), listOptions(r))
+	catalog := h.readCatalog(w, r)
+	request, keyset, err := h.cursorRequest(r, "program_id")
+	if err != nil {
+		h.writeError(w, err)
+
+		return
+	}
+	if keyset {
+		page, pageErr := catalog.CoursePage(r.Context(), request)
+		h.respond(w, http.StatusOK, page, pageErr)
+
+		return
+	}
+	result, err := catalog.Store().ListCourses(r.Context(), r.URL.Query().Get("program_id"), listOptions(r))
 	h.respond(w, http.StatusOK, result, err)
 }
 
@@ -286,7 +325,20 @@ func (h *Handler) getTopic(w http.ResponseWriter, r *http.Request) {
 
 // listTopics возвращает темы курса или backlog-темы.
 func (h *Handler) listTopics(w http.ResponseWriter, r *http.Request) {
-	result, err := h.readCatalog(w, r).Store().ListTopics(r.Context(), r.URL.Query().Get("course_id"), listOptions(r))
+	catalog := h.readCatalog(w, r)
+	request, keyset, err := h.cursorRequest(r, "course_id")
+	if err != nil {
+		h.writeError(w, err)
+
+		return
+	}
+	if keyset {
+		page, pageErr := catalog.TopicPage(r.Context(), request)
+		h.respond(w, http.StatusOK, page, pageErr)
+
+		return
+	}
+	result, err := catalog.Store().ListTopics(r.Context(), r.URL.Query().Get("course_id"), listOptions(r))
 	h.respond(w, http.StatusOK, result, err)
 }
 

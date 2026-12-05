@@ -1,6 +1,7 @@
 LOCAL_BIN := $(CURDIR)/bin
 GOLANGCI_LINT := $(LOCAL_BIN)/golangci-lint
 DATABASE_URL ?= postgres://entities:entities@localhost:5432/entities?sslmode=disable
+MIGRATION_PGOPTIONS ?= -c lock_timeout=5s -c statement_timeout=15min
 
 .PHONY: run build test lint migrate-up migrate-down tidy
 
@@ -22,11 +23,11 @@ lint: $(GOLANGCI_LINT)
 
 # Миграции через parker (goose внутри бинарника entities)
 migrate-up:
-	go run ./cmd/entities migrate --dir migrations --dsn "$(DATABASE_URL)" up
+	PGOPTIONS="$${PGOPTIONS:-$(MIGRATION_PGOPTIONS)}" go run ./cmd/entities migrate --dir migrations --dsn "$(DATABASE_URL)" up
 
 # Откатить миграцию
 migrate-down:
-	go run ./cmd/entities migrate --dir migrations --dsn "$(DATABASE_URL)" down
+	PGOPTIONS="$${PGOPTIONS:-$(MIGRATION_PGOPTIONS)}" go run ./cmd/entities migrate --dir migrations --dsn "$(DATABASE_URL)" down
 
 # Обновление go mod
 tidy:
