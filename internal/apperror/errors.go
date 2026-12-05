@@ -20,6 +20,8 @@ const (
 	TopicAlreadyExists       = "TOPIC_ALREADY_EXISTS"
 	InvalidParentTopic       = "INVALID_PARENT_TOPIC"
 	TopicHierarchyCycle      = "TOPIC_HIERARCHY_CYCLE"
+	TopicTreeLimitExceeded   = "TOPIC_TREE_LIMIT_EXCEEDED"
+	InvalidTopicTree         = "INVALID_TOPIC_TREE"
 	InvalidTopicPrerequisite = "INVALID_TOPIC_PREREQUISITE"
 	TopicPrerequisiteCycle   = "TOPIC_PREREQUISITE_CYCLE"
 	PermissionDenied         = "PERMISSION_DENIED"

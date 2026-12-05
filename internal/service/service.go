@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
-	"sort"
 	"strings"
 	"unicode"
 
@@ -42,6 +41,7 @@ type Store interface {
 	CreateTopic(ctx context.Context, item domain.Topic) (domain.Topic, error)
 	GetTopic(ctx context.Context, id string) (domain.Topic, error)
 	ListTopics(ctx context.Context, parentID string, options domain.ListOptions) ([]domain.Topic, error)
+	ListTopicTree(ctx context.Context, courseID string) ([]domain.Topic, error)
 	UpdateTopic(ctx context.Context, item domain.Topic) (domain.Topic, error)
 	DeleteTopic(ctx context.Context, id, actorID string) error
 	ChangeTopicStatus(ctx context.Context, id string, status domain.Status, actorID string) (domain.Topic, error)
@@ -269,12 +269,12 @@ func (s *Service) TopicTree(ctx context.Context, courseID string) ([]*domain.Top
 			return nil, err
 		}
 	}
-	topics, err := s.store.ListTopics(ctx, courseID, domain.ListOptions{Limit: 10000})
+	topics, err := s.store.ListTopicTree(ctx, courseID)
 	if err != nil {
 		return nil, err
 	}
 
-	return BuildTopicTree(topics), nil
+	return BuildTopicTree(topics)
 }
 
 // AddPrerequisite добавляет связь prerequisite между темами одного курса.
@@ -333,36 +333,6 @@ func (s *Service) validateParent(ctx context.Context, topicID string, courseID *
 	}
 
 	return nil
-}
-
-// BuildTopicTree строит отсортированное дерево тем из плоского списка.
-func BuildTopicTree(topics []domain.Topic) []*domain.TopicTreeNode {
-	nodes := lo.SliceToMap(topics, func(topic domain.Topic) (string, *domain.TopicTreeNode) {
-		return topic.ID, &domain.TopicTreeNode{Topic: topic, Children: make([]*domain.TopicTreeNode, 0)}
-	})
-	roots := make([]*domain.TopicTreeNode, 0)
-	for _, topic := range topics {
-		node := nodes[topic.ID]
-		if topic.ParentTopicID == nil || nodes[*topic.ParentTopicID] == nil {
-			roots = append(roots, node)
-
-			continue
-		}
-		parent := nodes[*topic.ParentTopicID]
-		parent.Children = append(parent.Children, node)
-	}
-	var sortNodes func(items []*domain.TopicTreeNode)
-	sortNodes = func(items []*domain.TopicTreeNode) {
-		sort.SliceStable(items, func(i, j int) bool {
-			return items[i].Topic.OrderIndex < items[j].Topic.OrderIndex
-		})
-		for _, item := range items {
-			sortNodes(item.Children)
-		}
-	}
-	sortNodes(roots)
-
-	return roots
 }
 
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)

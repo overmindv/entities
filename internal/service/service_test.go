@@ -128,7 +128,12 @@ func TestBuildTopicTree(t *testing.T) {
 		{ID: "child", ParentTopicID: &parentID, OrderIndex: 2},
 		{ID: parentID, OrderIndex: 1},
 	}
-	tree := BuildTopicTree(topics)
+	tree, err := BuildTopicTree(topics)
+	if err != nil {
+		t.Error(err)
+
+		return
+	}
 	if len(tree) != 1 || len(tree[0].Children) != 1 || tree[0].Children[0].Topic.ID != "child" {
 		t.Fatalf("неверно построено дерево: %#v", tree)
 	}
