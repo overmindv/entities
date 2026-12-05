@@ -106,10 +106,12 @@ type TopicPrerequisite struct {
 
 // ListOptions задаёт поиск, фильтр статуса и pagination для catalog lists.
 type ListOptions struct {
-	Search string
-	Status string
-	Limit  int
-	Offset int
+	Search     string
+	Status     string
+	Limit      int
+	Offset     int
+	CursorPage bool
+	After      *CatalogPosition
 }
 
 // Binding описывает проверяемую связку university -> program -> course -> topic.

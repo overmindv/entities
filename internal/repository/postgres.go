@@ -153,21 +153,7 @@ func (r *Postgres) UniversityLogoFile(ctx context.Context, id string) (*string, 
 
 // ListUniversities возвращает активные университеты с фильтрацией через Jet query builder.
 func (r *Postgres) ListUniversities(ctx context.Context, options domain.ListOptions) ([]domain.University, error) {
-	t := universities
-	condition := t.DeletedAt.IS_NULL()
-	if options.Status != "" {
-		condition = condition.AND(pg.CAST(t.Status).AS_TEXT().EQ(pg.Text(options.Status)))
-	}
-	if options.Search != "" {
-		pattern := pg.LOWER(pg.Text("%" + options.Search + "%"))
-		condition = condition.AND(pg.LOWER(t.Name).LIKE(pattern).OR(pg.LOWER(t.ShortName).LIKE(pattern)))
-	}
-	statement := r.catalogRead(t, publicUniversities).SELECT(universityColumns(t)).
-		WHERE(condition).
-		ORDER_BY(t.Name.ASC(), t.ID.ASC()).
-		LIMIT(int64(options.Limit)).
-		OFFSET(int64(options.Offset))
-	rows, err := db.Query(ctx, r.pool, statement)
+	rows, err := db.Query(ctx, r.pool, r.universityPage(options))
 	if err != nil {
 		return nil, err
 	}
@@ -283,14 +269,7 @@ func (r *Postgres) GetProgram(ctx context.Context, id string) (domain.Program, e
 
 // ListPrograms возвращает активные программы parent university или общий список.
 func (r *Postgres) ListPrograms(ctx context.Context, parentID string, options domain.ListOptions) ([]domain.Program, error) {
-	t := programs
-	condition := catalogFilter(t.DeletedAt, t.Status, t.Name, options)
-	if strings.TrimSpace(parentID) != "" {
-		condition = condition.AND(t.UniversityID.EQ(db.UUID(parentID)))
-	}
-	statement := r.catalogRead(t, publicPrograms).SELECT(programColumns(t)).
-		WHERE(condition).ORDER_BY(t.Name.ASC(), t.ID.ASC())
-	rows, err := db.Query(ctx, r.pool, catalogPage(statement, options))
+	rows, err := db.Query(ctx, r.pool, r.programPage(parentID, options))
 	if err != nil {
 		return nil, err
 	}
@@ -387,14 +366,7 @@ func (r *Postgres) GetCourse(ctx context.Context, id string) (domain.Course, err
 
 // ListCourses возвращает активные курсы parent program или общий список.
 func (r *Postgres) ListCourses(ctx context.Context, parentID string, options domain.ListOptions) ([]domain.Course, error) {
-	t := courses
-	condition := catalogFilter(t.DeletedAt, t.Status, t.Name, options)
-	if strings.TrimSpace(parentID) != "" {
-		condition = condition.AND(t.ProgramID.EQ(db.UUID(parentID)))
-	}
-	statement := r.catalogRead(t, publicCourses).SELECT(courseColumns(t)).
-		WHERE(condition).ORDER_BY(t.Name.ASC(), t.ID.ASC())
-	rows, err := db.Query(ctx, r.pool, catalogPage(statement, options))
+	rows, err := db.Query(ctx, r.pool, r.coursePage(parentID, options))
 	if err != nil {
 		return nil, err
 	}
@@ -515,6 +487,14 @@ func (r *Postgres) topicPage(parentID string, options domain.ListOptions) pg.Sta
 	t := topics
 	order := []pg.OrderByClause{t.OrderIndex.ASC(), t.Title.ASC(), t.ID.ASC()}
 	condition := catalogFilter(t.DeletedAt, t.Status, t.Title, options)
+	condition = topicAfter(condition, options)
+	if options.CursorPage {
+		if strings.TrimSpace(parentID) != "" {
+			condition = condition.AND(t.CourseID.EQ(db.UUID(parentID)))
+		}
+
+		return cursorCatalogPage(r.catalogRead(t, publicTopics), topicColumns(t), condition, t.Title, t.ID, t.OrderIndex, options)
+	}
 	if strings.TrimSpace(parentID) == "" && !r.publicReads {
 		// Сначала узкая страница ID, затем чтение остальных колонок этих строк.
 		page := catalogPage(t.SELECT(t.ID).WHERE(condition).ORDER_BY(order...), options).AsTable("page")
