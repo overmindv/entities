@@ -604,13 +604,25 @@ func cursorPlanHasParentBoundary(plan cursorPlan) bool {
 func testCursorMigrationRetry(t *testing.T) {
 	t.Helper()
 	f := newCursorFixture(t, false)
-	if err := f.migrate(t.Context(), "../../migrations"); err != nil {
+	db := stdlib.OpenDB(*f.pool.Config().ConnConfig)
+	defer func() { _ = db.Close() }()
+	provider, providerErr := goose.NewProvider(goose.DialectPostgres, db, os.DirFS("../../migrations"),
+		goose.WithAllowOutofOrder(true), goose.WithExcludeVersions([]int64{202609040001}))
+	if providerErr != nil {
+		t.Fatal(providerErr)
+	}
+	migrate := func() error {
+		_, upErr := provider.UpTo(t.Context(), 202612050001)
+
+		return upErr
+	}
+	if err := migrate(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.pool.Exec(t.Context(), "DELETE FROM goose_db_version WHERE version_id=202612050001"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.migrate(t.Context(), "../../migrations"); err != nil {
+	if err := migrate(); err != nil {
 		t.Fatal("existing valid indexes rejected", err)
 	}
 	if _, err := f.pool.Exec(t.Context(), `DROP STATISTICS courses_cursor_key_size;
@@ -618,26 +630,26 @@ CREATE STATISTICS courses_cursor_key_size ON (length(name)) FROM courses;
 DELETE FROM goose_db_version WHERE version_id=202612050001`); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.migrate(t.Context(), "../../migrations"); err == nil || !strings.Contains(err.Error(), "unexpected definition") {
+	if err := migrate(); err == nil || !strings.Contains(err.Error(), "unexpected definition") {
 		t.Fatal("wrong expression statistics accepted", err)
 	}
 	if _, err := f.pool.Exec(t.Context(), "DROP STATISTICS courses_cursor_key_size"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.migrate(t.Context(), "../../migrations"); err != nil {
+	if err := migrate(); err != nil {
 		t.Fatal("statistics retry failed", err)
 	}
 	if _, err := f.pool.Exec(t.Context(), "DROP INDEX courses_cursor_idx; CREATE INDEX courses_cursor_idx ON courses (id); DELETE FROM goose_db_version WHERE version_id=202612050001"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.migrate(t.Context(), "../../migrations"); err == nil || !strings.Contains(err.Error(), "unexpected definition") {
+	if err := migrate(); err == nil || !strings.Contains(err.Error(), "unexpected definition") {
 		t.Fatal("wrong index accepted", err)
 	}
 	if _, err := f.pool.Exec(t.Context(), "DROP INDEX courses_cursor_idx"); err != nil {
 		t.Fatal(err)
 	}
 	createInvalidCursorIndex(t, f)
-	if err := f.migrate(t.Context(), "../../migrations"); err == nil || !strings.Contains(err.Error(), "unexpected definition") {
+	if err := migrate(); err == nil || !strings.Contains(err.Error(), "unexpected definition") {
 		t.Fatal("invalid index accepted", err)
 	}
 	var applied bool
@@ -647,24 +659,18 @@ DELETE FROM goose_db_version WHERE version_id=202612050001`); err != nil {
 	if _, err := f.pool.Exec(t.Context(), "DROP INDEX CONCURRENTLY courses_cursor_idx"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.migrate(t.Context(), "../../migrations"); err != nil {
+	if err := migrate(); err != nil {
 		t.Fatal("retry failed", err)
 	}
-	db := stdlib.OpenDB(*f.pool.Config().ConnConfig)
-	defer func() { _ = db.Close() }()
-	provider, err := goose.NewProvider(goose.DialectPostgres, db, os.DirFS("../../migrations"), goose.WithExcludeVersions([]int64{202609040001}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = provider.Down(t.Context()); err != nil {
+	if _, err := provider.Down(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	var indexes int
-	if err = f.pool.QueryRow(t.Context(), "SELECT count(*) FROM pg_indexes WHERE schemaname=$1 AND indexname LIKE '%cursor_idx'", f.schema).Scan(&indexes); err != nil || indexes != 0 {
+	if err := f.pool.QueryRow(t.Context(), "SELECT count(*) FROM pg_indexes WHERE schemaname=$1 AND indexname LIKE '%cursor_idx'", f.schema).Scan(&indexes); err != nil || indexes != 0 {
 		t.Fatal("rollback left cursor indexes", err)
 	}
 	var statistics int
-	if err = f.pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_statistic_ext
+	if err := f.pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_statistic_ext
 WHERE stxnamespace=$1::regnamespace AND stxname LIKE '%_cursor_key_size'`, f.schema).Scan(&statistics); err != nil || statistics != 0 {
 		t.Fatal("rollback left cursor statistics", err)
 	}
@@ -672,12 +678,18 @@ WHERE stxnamespace=$1::regnamespace AND stxname LIKE '%_cursor_key_size'`, f.sch
 
 func createInvalidCursorIndex(t *testing.T, f *cursorFixture) {
 	t.Helper()
+	createInvalidCatalogIndex(t, f, "courses", "courses_cursor_idx",
+		"CREATE INDEX CONCURRENTLY courses_cursor_idx ON courses (name,id) WHERE deleted_at IS NULL AND octet_length(name) <= 1024")
+}
+
+func createInvalidCatalogIndex(t *testing.T, f *cursorFixture, table, index, statement string) {
+	t.Helper()
 	tx, err := f.pool.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	if _, err = tx.Exec(t.Context(), "LOCK courses IN ROW EXCLUSIVE MODE"); err != nil {
+	if _, err = tx.Exec(t.Context(), "LOCK "+pgx.Identifier{table}.Sanitize()+" IN ROW EXCLUSIVE MODE"); err != nil {
 		t.Fatal(err)
 	}
 	config := f.pool.Config().ConnConfig.Copy()
@@ -689,7 +701,7 @@ func createInvalidCursorIndex(t *testing.T, f *cursorFixture) {
 	defer func() { _ = builder.Close(context.Background()) }()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	_, err = builder.Exec(ctx, "CREATE INDEX CONCURRENTLY courses_cursor_idx ON courses (name,id) WHERE deleted_at IS NULL AND octet_length(name) <= 1024")
+	_, err = builder.Exec(ctx, statement)
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != lockNotAvailableCode {
 		t.Fatal("concurrent build did not stop on the server", err)
@@ -698,7 +710,7 @@ func createInvalidCursorIndex(t *testing.T, f *cursorFixture) {
 		t.Fatal(err)
 	}
 	var valid bool
-	if err = f.pool.QueryRow(t.Context(), "SELECT indisvalid FROM pg_index WHERE indexrelid='courses_cursor_idx'::regclass").Scan(&valid); err != nil || valid {
+	if err = f.pool.QueryRow(t.Context(), "SELECT indisvalid FROM pg_index WHERE indexrelid=$1::regclass", index).Scan(&valid); err != nil || valid {
 		t.Fatal("expected an invalid cursor index", err)
 	}
 }

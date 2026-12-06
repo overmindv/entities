@@ -46,7 +46,7 @@ func newCursorFixture(tb testing.TB, seed bool) *cursorFixture {
 	})
 	config := admin.Config().Copy()
 	config.MaxConns = 2
-	config.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
+	config.ConnConfig.RuntimeParams["search_path"] = schema
 	config.ConnConfig.RuntimeParams["lock_timeout"] = "5s"
 	config.ConnConfig.RuntimeParams["statement_timeout"] = "60s"
 	pool, err := pgxpool.NewWithConfig(tb.Context(), config)
