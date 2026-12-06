@@ -69,7 +69,8 @@ func newCursorFixture(tb testing.TB, seed bool) *cursorFixture {
 		tb.Fatal(err)
 	}
 	for _, file := range files {
-		if file.IsDir() || file.Name() == cursorMigration || file.Name() == "202609040001_seed_catalog.sql" {
+		// Поздние миграции не входят в исходную схему для сравнения.
+		if file.IsDir() || file.Name() >= cursorMigration || file.Name() == "202609040001_seed_catalog.sql" {
 			continue
 		}
 		data, readErr := os.ReadFile(filepath.Join("../../migrations", file.Name()))
