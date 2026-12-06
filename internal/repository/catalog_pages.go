@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"math"
 	"strings"
 
 	pg "github.com/go-jet/jet/v2/postgres"
@@ -90,6 +91,13 @@ func topicAfter(condition pg.BoolExpression, options domain.ListOptions) pg.Bool
 func cursorCatalogPage(read pg.Table, columns pg.ColumnList, condition pg.BoolExpression,
 	name, id pg.ColumnString, orderIndex pg.ColumnInteger, options domain.ListOptions,
 ) pg.Statement {
+	return splitCatalogPage(read, columns, condition, name, id, orderIndex, int64(options.Limit)+1, 0)
+}
+
+func splitCatalogPage(read pg.Table, columns pg.ColumnList, condition pg.BoolExpression,
+	name, id pg.ColumnString, orderIndex pg.ColumnInteger, limit, offset int64,
+) pg.Statement {
+	window := min(offset, math.MaxInt64-limit) + limit
 	order := []pg.OrderByClause{name.ASC(), id.ASC()}
 	if orderIndex != nil {
 		order = append([]pg.OrderByClause{orderIndex.ASC()}, order...)
@@ -97,15 +105,19 @@ func cursorCatalogPage(read pg.Table, columns pg.ColumnList, condition pg.BoolEx
 	length := pg.IntExp(pg.Func("octet_length", name))
 	// Литерал совпадает с предикатом индекса. Длинный TEXT не попадает в B-tree ключ.
 	short := read.SELECT(columns).WHERE(condition.AND(length.LT_EQ(pg.RawInt("1024")))).
-		ORDER_BY(order...).FETCH_FIRST(pg.Int(int64(options.Limit + 1))).ROWS_ONLY()
+		ORDER_BY(order...).FETCH_FIRST(pg.Int(window)).ROWS_ONLY()
 	long := read.SELECT(columns).WHERE(condition.AND(length.GT(pg.RawInt("1024")))).
-		ORDER_BY(order...).FETCH_FIRST(pg.Int(int64(options.Limit + 1))).ROWS_ONLY()
+		ORDER_BY(order...).FETCH_FIRST(pg.Int(window)).ROWS_ONLY()
 	merged := short.UNION_ALL(long).AsTable("cursor_page")
 	mergedOrder := []pg.OrderByClause{name.From(merged).ASC(), id.From(merged).ASC()}
 	if orderIndex != nil {
 		mergedOrder = append([]pg.OrderByClause{orderIndex.From(merged).ASC()}, mergedOrder...)
 	}
 	// В первые k строк объединения входят только первые k строки каждой ветки.
-	return merged.SELECT(columns.From(merged)).ORDER_BY(mergedOrder...).
-		FETCH_FIRST(pg.Int(int64(options.Limit + 1))).ROWS_ONLY()
+	page := merged.SELECT(columns.From(merged)).ORDER_BY(mergedOrder...).FETCH_FIRST(pg.Int(limit)).ROWS_ONLY()
+	if offset != 0 {
+		page = page.OFFSET(offset)
+	}
+
+	return page
 }

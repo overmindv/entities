@@ -517,6 +517,10 @@ func (r *Postgres) topicPage(parentID string, options domain.ListOptions) pg.Sta
 		}
 		condition = condition.AND(t.CourseID.EQ(db.UUID(parentID)))
 	}
+	if r.publicReads {
+		return splitCatalogPage(publicTopics, topicColumns(t), condition, t.Title, t.ID, t.OrderIndex,
+			int64(options.Limit), int64(options.Offset))
+	}
 
 	return catalogPage(r.catalogRead(t, publicTopics).SELECT(topicColumns(t)).WHERE(condition).ORDER_BY(order...), options)
 }
