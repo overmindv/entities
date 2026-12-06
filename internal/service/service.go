@@ -215,7 +215,7 @@ func (s *Service) CreateTopic(ctx context.Context, item domain.Topic, actorID st
 	item.Title = strings.TrimSpace(item.Title)
 	item.CourseID = normalizeOptionalUUID(item.CourseID)
 	item.ParentTopicID = normalizeOptionalUUID(item.ParentTopicID)
-	item.Slug = Slug(item.Slug, item.Title)
+	item.Slug = topicSlug(item.Slug, item.Title)
 	item.Difficulty = defaultDifficulty(item.Difficulty)
 	item.Status = defaultStatus(item.Status)
 	item.CreatedBy = actorID
@@ -244,7 +244,7 @@ func (s *Service) UpdateTopic(ctx context.Context, item domain.Topic, actorID st
 	item.CourseID = current.CourseID
 	item.ParentTopicID = normalizeOptionalUUID(item.ParentTopicID)
 	item.Title = strings.TrimSpace(item.Title)
-	item.Slug = Slug(item.Slug, item.Title)
+	item.Slug = topicSlug(item.Slug, item.Title)
 	item.Difficulty = defaultDifficulty(item.Difficulty)
 	item.UpdatedBy = actorID
 	if item.Title == "" {
