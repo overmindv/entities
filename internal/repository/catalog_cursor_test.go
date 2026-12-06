@@ -122,8 +122,9 @@ func TestCatalogCursorPostgres(t *testing.T) {
 	testCursorMutations(t, h, store)
 	testCursorAncestorVisibility(t, h, store)
 	testCursorDeepPage(t, f, store)
-	testCursorDenseTies(t, f, store)
+	// Dense ties меняют статистику первого ключа, а sparse нужен исходный набор.
 	testCursorSparseParent(t, f, store)
+	testCursorDenseTies(t, f, store)
 	testCursorMigrationRetry(t)
 }
 
@@ -498,17 +499,7 @@ func cursorPlanHasBoundary(plan cursorPlan) bool {
 
 func testCursorDenseTies(t *testing.T, f *cursorFixture, store *Postgres) {
 	t.Helper()
-	for _, query := range []string{
-		"UPDATE universities SET status='draft', name='Same name'",
-		"UPDATE programs SET status='draft', name='Same name'",
-		"UPDATE courses SET name='Same name'",
-		"UPDATE topics SET order_index=0, title='Same title'",
-		"ANALYZE universities", "ANALYZE programs", "ANALYZE courses", "ANALYZE topics",
-	} {
-		if _, err := f.pool.Exec(t.Context(), query); err != nil {
-			t.Fatal(err)
-		}
-	}
+	f.denseKeys(t)
 	for _, tc := range cursorCases(store) {
 		position, err := tc.position(t.Context(), 95000)
 		if err != nil {
@@ -552,23 +543,9 @@ func cursorPlanHasFullBoundary(plan cursorPlan) bool {
 
 func testCursorSparseParent(t *testing.T, f *cursorFixture, store *Postgres) {
 	t.Helper()
-	for _, query := range []string{
-		`UPDATE programs SET university_id='11000000-0000-4000-8000-000000000002' WHERE id IN
-		 (SELECT ('22000000-0000-4000-8000-' || lpad((n*100)::text,12,'0'))::uuid FROM generate_series(1,1000)n)`,
-		`UPDATE courses SET program_id='22000000-0000-4000-8000-000000000002' WHERE id IN
-		 (SELECT ('33000000-0000-4000-8000-' || lpad((n*100)::text,12,'0'))::uuid FROM generate_series(1,1000)n)`,
-		`UPDATE topics SET course_id='33000000-0000-4000-8000-000000000002' WHERE id IN
-		 (SELECT ('44000000-0000-4000-8000-' || lpad((n*100)::text,12,'0'))::uuid FROM generate_series(1,1000)n)`,
-		"ANALYZE programs", "ANALYZE courses", "ANALYZE topics",
-	} {
-		if _, err := f.pool.Exec(t.Context(), query); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cases := cursorCasesForParents(store, "11000000-0000-4000-8000-000000000002", "22000000-0000-4000-8000-000000000002", "33000000-0000-4000-8000-000000000002")
-	for _, index := range []int{2, 4, 6} {
-		tc := cases[index]
-		position, err := tc.position(t.Context(), 500)
+	for _, tc := range sparseCursorCases(store) {
+		setSparseCursorParent(t, f, tc, 1000)
+		position, err := tc.page.position(t.Context(), 500)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -577,28 +554,25 @@ func testCursorSparseParent(t *testing.T, f *cursorFixture, store *Postgres) {
 			CursorPage: true,
 			After:      &position,
 		}
-		plan := cursorExplain(t, f, tc.statement(options))
-		if !cursorPlanHasParentBoundary(plan) {
-			t.Error("sparse parent lacks composite boundary", tc.name)
-		}
-		items, err := tc.load(t.Context(), options)
-		if err != nil || len(items) != 21 {
-			t.Error("sparse parent page failed", tc.name, err)
+		for round := range 3 {
+			if _, err = f.pool.Exec(t.Context(), "ANALYZE "+pgx.Identifier{tc.table}.Sanitize()); err != nil {
+				t.Fatal(err)
+			}
+			plan := cursorExplain(t, f, tc.page.statement(options))
+			if !cursorPlanHasParentBoundary(plan, tc) {
+				t.Error("sparse parent lacks its scope and full cursor key in one index boundary", tc.page.name, plan)
+			}
+			scanned := sparseCursorScanRows(plan)
+			if scanned > 3*float64(options.Limit+1) {
+				t.Error("sparse page scanned too many fixture rows", tc.page.name, scanned)
+			}
+			items, loadErr := tc.page.load(t.Context(), options)
+			if loadErr != nil || !reflect.DeepEqual(items, sparseCursorIDs(tc, 1000)) {
+				t.Error("sparse parent page differs from exact fixture IDs", tc.page.name, loadErr)
+			}
+			t.Logf("sparse table=%s analyze=%d scan_rows=%.0f indexes=%v", tc.table, round, scanned, sparseCursorIndexes(plan))
 		}
 	}
-}
-
-func cursorPlanHasParentBoundary(plan cursorPlan) bool {
-	if strings.Contains(plan.Index, "parent_cursor_idx") && strings.Contains(plan.Condition, "id") && strings.Contains(plan.Condition, ">") {
-		return true
-	}
-	for _, child := range plan.Plans {
-		if cursorPlanHasParentBoundary(child) {
-			return true
-		}
-	}
-
-	return false
 }
 
 func testCursorMigrationRetry(t *testing.T) {
