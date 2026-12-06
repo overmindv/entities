@@ -194,9 +194,13 @@ func cursorSamples(b *testing.B, samples []time.Duration) {
 }
 
 type cursorPlan struct {
+	Node      string  `json:"Node Type"`
 	Index     string  `json:"Index Name"`
 	Condition string  `json:"Index Cond"`
 	Rows      float64 `json:"Actual Rows"`
+	Estimated float64 `json:"Plan Rows"`
+	Loops     float64 `json:"Actual Loops"`
+	Filtered  float64 `json:"Rows Removed by Filter"`
 	Hits      int64   `json:"Shared Hit Blocks"`
 	Reads     int64   `json:"Shared Read Blocks"`
 	Plans     []cursorPlan

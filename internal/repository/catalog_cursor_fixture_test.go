@@ -115,6 +115,21 @@ func (f *cursorFixture) migrate(ctx context.Context, dir string) error {
 	return err
 }
 
+func (f *cursorFixture) denseKeys(tb testing.TB) {
+	tb.Helper()
+	for _, query := range []string{
+		"UPDATE universities SET status='draft', name='Same name'",
+		"UPDATE programs SET status='draft', name='Same name'",
+		"UPDATE courses SET name='Same name'",
+		"UPDATE topics SET order_index=0, title='Same title'",
+		"ANALYZE universities", "ANALYZE programs", "ANALYZE courses", "ANALYZE topics",
+	} {
+		if _, err := f.pool.Exec(tb.Context(), query); err != nil {
+			tb.Fatal(err)
+		}
+	}
+}
+
 func (f *cursorFixture) logCursorIndexSize(tb testing.TB) {
 
 	tb.Helper()
