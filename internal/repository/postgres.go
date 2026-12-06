@@ -527,26 +527,33 @@ func (r *Postgres) topicPage(parentID string, options domain.ListOptions) pg.Sta
 
 func publicCourseTopicPage(parentID string, options domain.ListOptions) pg.Statement {
 	t := topics
-	walk := pg.CTE("visible")
 	course := db.UUID(parentID)
-	// Литерал enum соответствует предикату частичного индекса. Обход от корней исключает
-	// циклы и потомков скрытых родителей, а OFFSET 0 сохраняет поиск детей по индексу.
 	inCourse := t.CourseID.EQ(course).AND(t.Status.EQ(enum.CatalogStatus.Active)).AND(t.DeletedAt.IS_NULL())
+	parents := pg.CTE("parents").AS(t.SELECT(t.ParentTopicID).DISTINCT().
+		WHERE(inCourse.AND(t.ParentTopicID.IS_NOT_NULL())))
+	walk := pg.CTE("visible_parents")
+	// Обходим только узлы с детьми. Листья не увеличивают рекурсивный набор,
+	// а обход от корней исключает циклы и потомков скрытых родителей.
+	roots := t.INNER_JOIN(parents, t.ID.EQ(t.ParentTopicID.From(parents))).
+		SELECT(t.ID).WHERE(inCourse.AND(t.ParentTopicID.IS_NULL()))
+	descendant := t.AS("descendant")
+	hasChildren := descendant.SELECT(pg.Int32(1)).WHERE(descendant.CourseID.EQ(course).
+		AND(descendant.Status.EQ(enum.CatalogStatus.Active)).AND(descendant.DeletedAt.IS_NULL()).
+		AND(descendant.ParentTopicID.EQ(t.ID))).OFFSET(0)
+	// Индексный поиск вместо повторного скана parents на каждом уровне длинной цепочки.
+	child := pg.LATERAL(t.SELECT(t.ID).WHERE(inCourse.AND(t.ParentTopicID.EQ(t.ID.From(walk))).
+		AND(pg.EXISTS(hasChildren))).OFFSET(0)).AS("child")
+	walk.AS(roots.UNION_ALL(walk.CROSS_JOIN(child).SELECT(t.ID.From(child))))
 	publicCourse := publicCourses.SELECT(pg.Int32(1)).WHERE(courses.ID.EQ(course))
-	roots := t.SELECT(topicColumns(t)).WHERE(inCourse.AND(t.ParentTopicID.IS_NULL()).AND(pg.EXISTS(publicCourse)))
-	child := pg.LATERAL(t.SELECT(topicColumns(t)).WHERE(inCourse.AND(t.ParentTopicID.EQ(t.ID.From(walk)))).OFFSET(0)).AS("child")
-	walk.AS(roots.UNION_ALL(walk.CROSS_JOIN(child).SELECT(topicColumns(t).From(child))))
-	condition := pg.Bool(true)
+	// Поиск применяется к итоговым темам, а не к их предкам.
+	condition := catalogFilter(t.DeletedAt, t.Status, t.Title, options).AND(inCourse).
+		AND(pg.EXISTS(publicCourse)).AND(t.ParentTopicID.IS_NULL().OR(t.ParentTopicID.IN(walk.SELECT(t.ID.From(walk)))))
 	if options.Status != "" && options.Status != string(domain.StatusActive) {
 		condition = pg.Bool(false)
 	}
-	if options.Search != "" {
-		condition = condition.AND(catalogSearch(t.Title.From(walk), options.Search))
-	}
-	page := walk.SELECT(topicColumns(t).From(walk)).WHERE(condition).
-		ORDER_BY(t.OrderIndex.From(walk).ASC(), t.Title.From(walk).ASC(), t.ID.From(walk).ASC())
 
-	return pg.WITH_RECURSIVE(walk)(catalogPage(page, options))
+	return pg.WITH_RECURSIVE(parents, walk)(splitCatalogPage(t, topicColumns(t), condition,
+		t.Title, t.ID, t.OrderIndex, int64(options.Limit), int64(options.Offset)))
 }
 
 func learningOutcomes(values []string) pg.Expression {
