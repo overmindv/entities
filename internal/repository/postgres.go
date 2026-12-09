@@ -495,23 +495,28 @@ func (r *Postgres) ListTopics(ctx context.Context, parentID string, options doma
 
 func (r *Postgres) topicPage(parentID string, options domain.ListOptions) pg.Statement {
 	t := topics
+	scoped := strings.TrimSpace(parentID) != ""
 	order := []pg.OrderByClause{t.OrderIndex.ASC(), t.Title.ASC(), t.ID.ASC()}
 	condition := catalogFilter(t.DeletedAt, t.Status, t.Title, options)
-	condition = topicAfter(condition, options)
+	condition, longCondition := topicAfter(condition, options, scoped)
 	if options.CursorPage {
-		if strings.TrimSpace(parentID) != "" {
-			condition = condition.AND(t.CourseID.EQ(db.UUID(parentID)))
+		if scoped {
+			parent := t.CourseID.EQ(db.UUID(parentID))
+			condition = condition.AND(parent)
+			if longCondition != nil {
+				longCondition = longCondition.AND(parent)
+			}
 		}
 
-		return cursorCatalogPage(r.catalogRead(t, publicTopics), topicColumns(t), condition, t.Title, t.ID, t.OrderIndex, options)
+		return cursorCatalogPage(r.catalogRead(t, publicTopics), topicColumns(t), condition, longCondition, t.Title, t.ID, t.OrderIndex, options)
 	}
-	if strings.TrimSpace(parentID) == "" && !r.publicReads {
+	if !scoped && !r.publicReads {
 		// Сначала узкая страница ID, затем чтение остальных колонок этих строк.
 		page := catalogPage(t.SELECT(t.ID).WHERE(condition).ORDER_BY(order...), options).AsTable("page")
 
 		return t.INNER_JOIN(page, t.ID.EQ(t.ID.From(page))).SELECT(topicColumns(t)).ORDER_BY(order...)
 	}
-	if strings.TrimSpace(parentID) != "" {
+	if scoped {
 		if r.publicReads {
 			return publicCourseTopicPage(parentID, options)
 		}
