@@ -12,7 +12,8 @@ func cursorPlanHasParentBoundary(plan cursorPlan, tc sparseCursorCase) bool {
 			for i, key := range tc.keys {
 				keys[i] = prefix + key
 			}
-			if strings.Contains(plan.Condition, "ROW("+strings.Join(keys, ", ")+") > ROW(") {
+			boundary := "ROW(" + strings.Join(keys, ", ") + ") "
+			if strings.Contains(plan.Condition, boundary+"> ROW(") || strings.Contains(plan.Condition, boundary+">= ROW(") {
 				return true
 			}
 		}
@@ -44,6 +45,31 @@ func TestCursorParentBoundary(t *testing.T) {
 			name: "full",
 			plan: full,
 			want: true,
+		},
+		{
+			name: "inclusive_seek",
+			plan: cursorPlan{
+				Index:     full.Index,
+				Condition: "((university_id = $1) AND (ROW(name, id) >= ROW($2, $3)))",
+				Loops:     1,
+			},
+			want: true,
+		},
+		{
+			name: "inclusive_missing_id",
+			plan: cursorPlan{
+				Index:     full.Index,
+				Condition: "((university_id = $1) AND (ROW(name) >= ROW($2)))",
+				Loops:     1,
+			},
+		},
+		{
+			name: "inclusive_wrong_order",
+			plan: cursorPlan{
+				Index:     full.Index,
+				Condition: "((university_id = $1) AND (ROW(id, name) >= ROW($2, $3)))",
+				Loops:     1,
+			},
 		},
 		{
 			name: "nested",
