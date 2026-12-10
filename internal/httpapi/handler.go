@@ -142,7 +142,7 @@ func (h *Handler) deleteUniversity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := h.service.Store().DeleteUniversity(r.Context(), r.PathValue("id"), actor)
-	h.respond(w, http.StatusOK, map[string]bool{"deleted": err == nil}, err)
+	h.respond(w, http.StatusOK, map[string]bool{deletedField: err == nil}, err)
 }
 
 // changeUniversityStatus меняет status университета после проверки роли admin/superuser.
@@ -220,7 +220,7 @@ func (h *Handler) deleteProgram(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := h.service.Store().DeleteProgram(r.Context(), r.PathValue("id"), actor)
-	h.respond(w, http.StatusOK, map[string]bool{"deleted": err == nil}, err)
+	h.respond(w, http.StatusOK, map[string]bool{deletedField: err == nil}, err)
 }
 
 // changeProgramStatus меняет status программы после проверки роли admin/superuser.
@@ -298,7 +298,7 @@ func (h *Handler) deleteCourse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := h.service.Store().DeleteCourse(r.Context(), r.PathValue("id"), actor)
-	h.respond(w, http.StatusOK, map[string]bool{"deleted": err == nil}, err)
+	h.respond(w, http.StatusOK, map[string]bool{deletedField: err == nil}, err)
 }
 
 // changeCourseStatus меняет status курса после проверки роли admin/superuser.
@@ -372,7 +372,7 @@ func (h *Handler) deleteTopic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := h.service.Store().DeleteTopic(r.Context(), r.PathValue("id"), actor)
-	h.respond(w, http.StatusOK, map[string]bool{"deleted": err == nil}, err)
+	h.respond(w, http.StatusOK, map[string]bool{deletedField: err == nil}, err)
 }
 
 // changeTopicStatus меняет status темы после проверки роли admin/superuser.
@@ -420,7 +420,7 @@ func (h *Handler) removePrerequisite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err := h.service.Store().RemovePrerequisite(r.Context(), r.PathValue("id"), r.PathValue("prerequisite_id"), actor)
-	h.respond(w, http.StatusOK, map[string]bool{"deleted": err == nil}, err)
+	h.respond(w, http.StatusOK, map[string]bool{deletedField: err == nil}, err)
 }
 
 // listPrerequisites возвращает prerequisites темы.
