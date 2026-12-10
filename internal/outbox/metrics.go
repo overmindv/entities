@@ -39,7 +39,9 @@ func NewMonitor(store *CatalogOutbox) *Monitor {
 }
 
 func (m *Monitor) Handler() http.Handler {
-	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{MaxRequestsInFlight: 2})
+	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{
+		MaxRequestsInFlight: 2,
+	})
 }
 
 func (m *Monitor) Run(ctx context.Context) error {

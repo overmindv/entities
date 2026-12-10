@@ -38,7 +38,9 @@ func selectGoalTemplate() pg.SelectStatement {
 func (r *Postgres) PublishGoalTemplate(ctx context.Context, programID, templateID, actorID string, version int64, input domain.GoalTemplateInput) (domain.GoalTemplateVersion, bool, error) {
 	var result domain.GoalTemplateVersion
 	var created bool
-	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{
+		IsoLevel: pgx.RepeatableRead,
+	}, func(tx pgx.Tx) error {
 		var publishErr error
 		result, created, publishErr = publishGoalTemplate(ctx, tx, programID, templateID, actorID, version, input)
 
@@ -108,7 +110,11 @@ func publishGoalTemplate(ctx context.Context, tx pgx.Tx, programID, templateID, 
 	}
 
 	result := domain.GoalTemplateVersion{
-		ID: templateID, ProgramID: programID, Version: version, CatalogRevision: revision, GoalTemplateInput: input,
+		ID:                templateID,
+		ProgramID:         programID,
+		Version:           version,
+		CatalogRevision:   revision,
+		GoalTemplateInput: input,
 	}
 	v := goalVersions
 	insertVersion := v.INSERT(v.TemplateID, v.Version, v.Title, v.Description, v.CatalogRevision, v.PublishedBy).
@@ -176,7 +182,9 @@ func (r *Postgres) ListGoalTemplates(ctx context.Context, programID, after strin
 	if err != nil {
 		return domain.GoalTemplatePage{}, fmt.Errorf("read goal templates: %w", err)
 	}
-	page := domain.GoalTemplatePage{Items: items}
+	page := domain.GoalTemplatePage{
+		Items: items,
+	}
 	if len(items) > limit {
 		page.Items = items[:limit]
 		page.NextCursor = items[limit-1].ID

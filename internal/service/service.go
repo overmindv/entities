@@ -15,7 +15,7 @@ import (
 	"github.com/samber/lo"
 )
 
-// Store задаёт storage contract для catalog-сущностей Entities.
+// Store задаёт операции с хранилищем каталога.
 type Store interface {
 	Ping(ctx context.Context) error
 	CreateUniversity(ctx context.Context, item domain.University) (domain.University, error)
@@ -293,7 +293,9 @@ func (s *Service) ValidateBinding(ctx context.Context, binding domain.Binding) (
 		return domain.ValidationResult{}, err
 	}
 
-	return domain.ValidationResult{Valid: valid}, nil
+	return domain.ValidationResult{
+		Valid: valid,
+	}, nil
 }
 
 // validateParent проверяет родительскую тему, принадлежность курсу и отсутствие циклов.
@@ -330,7 +332,7 @@ func (s *Service) validateParent(ctx context.Context, topicID string, courseID *
 
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
-// Slug генерирует URL-safe slug из заданного значения или fallback.
+// Slug формирует часть URL из заданного значения или заголовка.
 func Slug(value, fallback string) string {
 	source := strings.TrimSpace(value)
 	if source == "" {
@@ -380,7 +382,7 @@ func validUUIDPointer(value *string) bool {
 	return validUUID(*value)
 }
 
-// normalizeOptionalUUID переводит пустой optional UUID в nil и trims непустое значение.
+// normalizeOptionalUUID убирает пробелы по краям UUID и возвращает nil для пустого значения.
 func normalizeOptionalUUID(value *string) *string {
 	if value == nil {
 		return nil

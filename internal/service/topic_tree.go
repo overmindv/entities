@@ -17,7 +17,9 @@ func BuildTopicTree(topics []domain.Topic) ([]*domain.TopicTreeNode, error) {
 	positions := make(map[string]int, len(topics))
 	groups := make(map[string]bool, len(topics))
 	// Внешние скобки и завершающий перевод строки json.Encoder.
-	size := topicTreeSize{bytes: 3}
+	size := topicTreeSize{
+		bytes: 3,
+	}
 	encoder := json.NewEncoder(&size)
 	for i := range topics {
 		topic := &topics[i]

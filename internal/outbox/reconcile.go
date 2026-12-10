@@ -31,8 +31,14 @@ func Reconcile(ctx context.Context, pool *pgxpool.Pool, after int64, limit int) 
 	if after < 0 || limit < 1 || limit > MaxReconcilePage {
 		return Report{}, ErrReconcileBounds
 	}
-	report := Report{After: after, Through: after}
-	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	report := Report{
+		After:   after,
+		Through: after,
+	}
+	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{
+		IsoLevel:   pgx.RepeatableRead,
+		AccessMode: pgx.ReadOnly,
+	}, func(tx pgx.Tx) error {
 		clock := table.CatalogClock.FromSchema("")
 		revision := clock.SELECT(clock.Revision).WHERE(clock.Singleton)
 		if err := db.QueryRow(ctx, tx, revision).Scan(&report.Head); err != nil {

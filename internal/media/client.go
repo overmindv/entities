@@ -120,7 +120,10 @@ func (c *Client) LookupLogo(ctx context.Context, universityID string) (domain.Lo
 		body.FileID = &fileID
 	}
 
-	return domain.LogoBindingState{Version: *body.Version, FileID: body.FileID}, nil
+	return domain.LogoBindingState{
+		Version: *body.Version,
+		FileID:  body.FileID,
+	}, nil
 }
 
 func logoFiles(actorID string, fileID *string) (bindingFiles, error) {

@@ -109,7 +109,9 @@ func readCatalogPage[T any](ctx context.Context, kind domain.CatalogKind, reques
 	if items == nil {
 		items = []T{}
 	}
-	page := domain.CatalogPage[T]{Items: items}
+	page := domain.CatalogPage[T]{
+		Items: items,
+	}
 	if len(items) > options.Limit {
 		page.Items = items[:options.Limit]
 		page.NextCursor, err = encodeCatalogCursor(scope, key(page.Items[options.Limit-1]))

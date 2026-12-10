@@ -17,7 +17,9 @@ import (
 
 func writeCatalog[T any](ctx context.Context, pool *pgxpool.Pool, write func(pgx.Tx) (T, error)) (T, error) {
 	var result T
-	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{
+		IsoLevel: pgx.ReadCommitted,
+	}, func(tx pgx.Tx) error {
 		var err error
 		result, err = write(tx)
 

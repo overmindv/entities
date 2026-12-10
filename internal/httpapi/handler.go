@@ -409,7 +409,10 @@ func (h *Handler) addPrerequisite(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	result, err := h.service.AddPrerequisite(r.Context(), domain.TopicPrerequisite{TopicID: r.PathValue("id"), PrerequisiteTopicID: input.PrerequisiteTopicID}, actor)
+	result, err := h.service.AddPrerequisite(r.Context(), domain.TopicPrerequisite{
+		TopicID:             r.PathValue("id"),
+		PrerequisiteTopicID: input.PrerequisiteTopicID,
+	}, actor)
 	h.respond(w, http.StatusCreated, result, err)
 }
 
@@ -453,7 +456,9 @@ func (h *Handler) validateEntity(w http.ResponseWriter, r *http.Request) {
 	default:
 		err = apperror.New(apperror.ValidationError, "неизвестный тип сущности", http.StatusBadRequest)
 	}
-	h.respond(w, http.StatusOK, domain.ValidationResult{Valid: err == nil}, err)
+	h.respond(w, http.StatusOK, domain.ValidationResult{
+		Valid: err == nil,
+	}, err)
 }
 
 // validateBinding проверяет полную или частичную связку catalog-сущностей.
