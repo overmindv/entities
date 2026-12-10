@@ -300,16 +300,33 @@ func (r *Postgres) ListPrograms(ctx context.Context, parentID string, options do
 func (r *Postgres) UpdateProgram(ctx context.Context, item domain.Program) (domain.Program, error) {
 	return writeCatalog(ctx, r.pool, func(tx pgx.Tx) (domain.Program, error) {
 		t := programs
-		statement := t.UPDATE(t.Name, t.ShortName, t.Faculty, t.DegreeLevel, t.StartYear, t.UpdatedBy, t.UpdatedAt).
-			SET(item.Name, item.ShortName, item.Faculty, item.DegreeLevel, item.StartYear, item.UpdatedBy, pg.NOW()).
-			WHERE(t.ID.EQ(db.UUID(item.ID)).AND(t.DeletedAt.IS_NULL())).
+		current := t.ID.EQ(db.UUID(item.ID)).AND(t.DeletedAt.IS_NULL())
+		var oldParent *string
+		if err := db.QueryRow(ctx, tx, t.SELECT(t.UniversityID).WHERE(current).FOR(pg.UPDATE())).Scan(&oldParent); err != nil {
+			return domain.Program{}, translateNotFound(err, apperror.ProgramNotFound)
+		}
+		if item.KeepUniversityID {
+			item.UniversityID = oldParent
+		}
+		moved := !sameOptionalString(oldParent, item.UniversityID)
+		if moved && item.UniversityID != nil {
+			parent := universities
+			var id string
+			query := parent.SELECT(parent.ID).WHERE(parent.ID.EQ(db.UUID(item.UniversityID)).AND(parent.DeletedAt.IS_NULL())).FOR(pg.SHARE())
+			if err := db.QueryRow(ctx, tx, query).Scan(&id); err != nil {
+				return domain.Program{}, translateNotFound(err, apperror.UniversityNotFound)
+			}
+		}
+		statement := t.UPDATE(t.UniversityID, t.Name, t.ShortName, t.Faculty, t.DegreeLevel, t.StartYear, t.UpdatedBy, t.UpdatedAt).
+			SET(item.UniversityID, item.Name, item.ShortName, item.Faculty, item.DegreeLevel, item.StartYear, item.UpdatedBy, pg.NOW()).
+			WHERE(current).
 			RETURNING(programColumns(t))
 		result, err := scanProgram(db.QueryRow(ctx, tx, statement))
 		if err != nil {
 			return domain.Program{}, translateConstraint(translateNotFound(err, apperror.ProgramNotFound), apperror.ProgramAlreadyExists)
 		}
 
-		return result, insertCatalogEvent(ctx, tx, "catalog.program.updated", "program", result.ID, item.UpdatedBy, result)
+		return result, insertCatalogEventWithReset(ctx, tx, "catalog.program.updated", "program", result.ID, item.UpdatedBy, result, moved)
 	})
 }
 
@@ -397,16 +414,33 @@ func (r *Postgres) ListCourses(ctx context.Context, parentID string, options dom
 func (r *Postgres) UpdateCourse(ctx context.Context, item domain.Course) (domain.Course, error) {
 	return writeCatalog(ctx, r.pool, func(tx pgx.Tx) (domain.Course, error) {
 		t := courses
-		statement := t.UPDATE(t.Name, t.Slug, t.Description, t.Semester, t.YearNumber, t.UpdatedBy, t.UpdatedAt).
-			SET(item.Name, item.Slug, item.Description, item.Semester, item.YearNumber, item.UpdatedBy, pg.NOW()).
-			WHERE(t.ID.EQ(db.UUID(item.ID)).AND(t.DeletedAt.IS_NULL())).
+		current := t.ID.EQ(db.UUID(item.ID)).AND(t.DeletedAt.IS_NULL())
+		var oldParent *string
+		if err := db.QueryRow(ctx, tx, t.SELECT(t.ProgramID).WHERE(current).FOR(pg.UPDATE())).Scan(&oldParent); err != nil {
+			return domain.Course{}, translateNotFound(err, apperror.CourseNotFound)
+		}
+		if item.KeepProgramID {
+			item.ProgramID = oldParent
+		}
+		moved := !sameOptionalString(oldParent, item.ProgramID)
+		if moved && item.ProgramID != nil {
+			parent := programs
+			var id string
+			query := parent.SELECT(parent.ID).WHERE(parent.ID.EQ(db.UUID(item.ProgramID)).AND(parent.DeletedAt.IS_NULL())).FOR(pg.SHARE())
+			if err := db.QueryRow(ctx, tx, query).Scan(&id); err != nil {
+				return domain.Course{}, translateNotFound(err, apperror.ProgramNotFound)
+			}
+		}
+		statement := t.UPDATE(t.ProgramID, t.Name, t.Slug, t.Description, t.Semester, t.YearNumber, t.UpdatedBy, t.UpdatedAt).
+			SET(item.ProgramID, item.Name, item.Slug, item.Description, item.Semester, item.YearNumber, item.UpdatedBy, pg.NOW()).
+			WHERE(current).
 			RETURNING(courseColumns(t))
 		result, err := scanCourse(db.QueryRow(ctx, tx, statement))
 		if err != nil {
 			return domain.Course{}, translateConstraint(translateNotFound(err, apperror.CourseNotFound), apperror.CourseAlreadyExists)
 		}
 
-		return result, insertCatalogEvent(ctx, tx, "catalog.course.updated", "course", result.ID, item.UpdatedBy, result)
+		return result, insertCatalogEventWithReset(ctx, tx, "catalog.course.updated", "course", result.ID, item.UpdatedBy, result, moved)
 	})
 }
 
@@ -447,6 +481,14 @@ func (r *Postgres) CreateTopic(ctx context.Context, item domain.Topic) (domain.T
 	}
 
 	return writeCatalog(ctx, r.pool, func(tx pgx.Tx) (domain.Topic, error) {
+		if item.ParentTopicID != nil {
+			if err := lockTopicTrees(ctx, tx, item.CourseID, item.CourseID); err != nil {
+				return domain.Topic{}, err
+			}
+			if err := checkTopicMove(ctx, tx, nil, *item.ParentTopicID, item.CourseID); err != nil {
+				return domain.Topic{}, err
+			}
+		}
 		minutes, outcomes := topicLearningValues(item.LearningMetadata)
 		t := topics
 		statement := t.INSERT(t.CourseID, t.ParentTopicID, t.Title, t.Slug, t.Description, t.OrderIndex, t.Difficulty,
@@ -574,30 +616,37 @@ func (r *Postgres) UpdateTopic(ctx context.Context, item domain.Topic) (domain.T
 	return writeCatalog(ctx, r.pool, func(tx pgx.Tx) (domain.Topic, error) {
 		t := topics
 		current := t.ID.EQ(db.UUID(item.ID)).AND(t.DeletedAt.IS_NULL())
-		var courseID *string
-		// Две темы одного курса не должны менять родителей по одному старому дереву.
-		lock := t.SELECT(t.CourseID, catalogScopeLock("entities:topic-tree:", t.CourseID)).WHERE(current)
-		if err := db.QueryRow(ctx, tx, lock).Scan(&courseID, nil); err != nil {
-			return domain.Topic{}, translateNotFound(err, apperror.TopicNotFound)
+		oldCourse, oldParent, err := lockTopicForUpdate(ctx, tx, current, item.CourseID, item.KeepCourseID)
+		if err != nil {
+			return domain.Topic{}, err
 		}
-		var oldParent *string
-		if err := db.QueryRow(ctx, tx, t.SELECT(t.ParentTopicID).WHERE(current).FOR(pg.UPDATE())).Scan(&oldParent); err != nil {
-			return domain.Topic{}, translateNotFound(err, apperror.TopicNotFound)
+		if item.KeepCourseID {
+			item.CourseID = oldCourse
 		}
-		moved := !sameOptionalString(oldParent, item.ParentTopicID)
-		if moved && item.ParentTopicID != nil {
-			if err := checkTopicMove(ctx, tx, item.ID, *item.ParentTopicID, courseID); err != nil {
-				return domain.Topic{}, err
+		if item.KeepParentTopicID {
+			item.ParentTopicID = oldParent
+		}
+		courseChanged := !sameOptionalString(oldCourse, item.CourseID)
+		if courseChanged {
+			if checkErr := checkTopicCourseChange(ctx, tx, item.ID, item.CourseID); checkErr != nil {
+				return domain.Topic{}, checkErr
 			}
 		}
-		columns := pg.ColumnList{t.ParentTopicID, t.Title, t.Slug, t.Description, t.OrderIndex,
+		moved := courseChanged || !sameOptionalString(oldParent, item.ParentTopicID)
+		if moved && item.ParentTopicID != nil {
+			if checkErr := checkTopicMove(ctx, tx, &item.ID, *item.ParentTopicID, item.CourseID); checkErr != nil {
+				return domain.Topic{}, checkErr
+			}
+		}
+
+		columns := pg.ColumnList{t.CourseID, t.ParentTopicID, t.Title, t.Slug, t.Description, t.OrderIndex,
 			t.Difficulty, t.UpdatedBy, t.UpdatedAt}
-		values := []any{item.Title, item.Slug, item.Description, item.OrderIndex, item.Difficulty, item.UpdatedBy, pg.NOW()}
+		values := []any{item.ParentTopicID, item.Title, item.Slug, item.Description, item.OrderIndex, item.Difficulty, item.UpdatedBy, pg.NOW()}
 		if item.LearningMetadata != nil {
 			columns = append(columns, t.EstimatedStudyMinutes, t.LearningOutcomes)
 			values = append(values, item.LearningMetadata.EstimatedMinutes, learningOutcomes(item.LearningMetadata.Outcomes))
 		}
-		statement := t.UPDATE(columns).SET(item.ParentTopicID, values...).WHERE(current).RETURNING(topicColumns(t))
+		statement := t.UPDATE(columns).SET(item.CourseID, values...).WHERE(current).RETURNING(topicColumns(t))
 		result, err := scanTopic(db.QueryRow(ctx, tx, statement))
 		if err != nil {
 			return domain.Topic{}, translateConstraint(translateNotFound(err, apperror.TopicNotFound), apperror.TopicAlreadyExists)

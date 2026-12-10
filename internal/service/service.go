@@ -176,7 +176,7 @@ func (s *Service) UpdateProgram(ctx context.Context, item domain.Program, actorI
 	item.UniversityID = normalizeOptionalUUID(item.UniversityID)
 	item.DegreeLevel = defaultDegree(item.DegreeLevel)
 	item.UpdatedBy = actorID
-	if !validUUID(item.ID) || item.Name == "" {
+	if !validUUID(item.ID) || !validUUIDPointer(item.UniversityID) || item.Name == "" {
 		return domain.Program{}, validation("id и name обязательны")
 	}
 
@@ -203,7 +203,7 @@ func (s *Service) UpdateCourse(ctx context.Context, item domain.Course, actorID 
 	item.ProgramID = normalizeOptionalUUID(item.ProgramID)
 	item.Slug = Slug(item.Slug, item.Name)
 	item.UpdatedBy = actorID
-	if !validUUID(item.ID) || item.Name == "" {
+	if !validUUID(item.ID) || !validUUIDPointer(item.ProgramID) || item.Name == "" {
 		return domain.Course{}, validation("id и name обязательны")
 	}
 
@@ -235,27 +235,20 @@ func (s *Service) CreateTopic(ctx context.Context, item domain.Topic, actorID st
 	return s.store.CreateTopic(ctx, item)
 }
 
-// UpdateTopic нормализует и обновляет тему, сохраняя её текущий course_id.
+// UpdateTopic нормализует изменения темы и её привязок.
 func (s *Service) UpdateTopic(ctx context.Context, item domain.Topic, actorID string) (domain.Topic, error) {
-	current, err := s.store.GetTopic(ctx, item.ID)
-	if err != nil {
-		return domain.Topic{}, err
-	}
-	item.CourseID = current.CourseID
+	item.CourseID = normalizeOptionalUUID(item.CourseID)
 	item.ParentTopicID = normalizeOptionalUUID(item.ParentTopicID)
 	item.Title = strings.TrimSpace(item.Title)
 	item.Slug = topicSlug(item.Slug, item.Title)
 	item.Difficulty = defaultDifficulty(item.Difficulty)
 	item.UpdatedBy = actorID
-	if item.Title == "" {
-		return domain.Topic{}, validation("title обязателен")
+	if !validUUIDPointer(item.CourseID) || !validUUIDPointer(item.ParentTopicID) || item.Title == "" {
+		return domain.Topic{}, validation("course_id и parent_topic_id должны быть UUID, если переданы; title обязателен")
 	}
+	var err error
 	item.LearningMetadata, err = normalizeLearningMetadata(item.LearningMetadata)
 	if err != nil {
-		return domain.Topic{}, err
-	}
-	// course_id берём из текущей темы, потому что update меняет только профиль темы, а не переносит её между курсами.
-	if err := s.validateParent(ctx, item.ID, item.CourseID, item.ParentTopicID); err != nil {
 		return domain.Topic{}, err
 	}
 
