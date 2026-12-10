@@ -9,10 +9,23 @@ import (
 	"github.com/overmindv/entities/internal/domain"
 )
 
+type optionalCatalogID struct {
+	id  *string
+	set bool
+}
+
+func (value *optionalCatalogID) UnmarshalJSON(data []byte) error {
+	value.set = true
+
+	return json.Unmarshal(data, &value.id)
+}
+
 func decodeTopic(w http.ResponseWriter, r *http.Request) (domain.Topic, bool) {
 	var input struct {
 		domain.Topic
-		LearningMetadata json.RawMessage `json:"learning_metadata"`
+		CourseID         optionalCatalogID `json:"course_id"`
+		ParentTopicID    optionalCatalogID `json:"parent_topic_id"`
+		LearningMetadata json.RawMessage   `json:"learning_metadata"`
 	}
 	if !decode(w, r, &input) {
 		return domain.Topic{}, false
@@ -27,6 +40,9 @@ func decodeTopic(w http.ResponseWriter, r *http.Request) (domain.Topic, bool) {
 			return domain.Topic{}, false
 		}
 	}
+
+	input.Topic.CourseID, input.KeepCourseID = input.CourseID.id, !input.CourseID.set
+	input.Topic.ParentTopicID, input.KeepParentTopicID = input.ParentTopicID.id, !input.ParentTopicID.set
 
 	return input.Topic, true
 }

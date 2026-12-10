@@ -200,12 +200,16 @@ func (h *Handler) updateProgram(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var input domain.Program
+	var input struct {
+		domain.Program
+		UniversityID optionalCatalogID `json:"university_id"`
+	}
 	if !decode(w, r, &input) {
 		return
 	}
+	input.Program.UniversityID, input.KeepUniversityID = input.UniversityID.id, !input.UniversityID.set
 	input.ID = r.PathValue("id")
-	result, err := h.service.UpdateProgram(r.Context(), input, actor)
+	result, err := h.service.UpdateProgram(r.Context(), input.Program, actor)
 	h.respond(w, http.StatusOK, result, err)
 }
 
@@ -274,12 +278,16 @@ func (h *Handler) updateCourse(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var input domain.Course
+	var input struct {
+		domain.Course
+		ProgramID optionalCatalogID `json:"program_id"`
+	}
 	if !decode(w, r, &input) {
 		return
 	}
+	input.Course.ProgramID, input.KeepProgramID = input.ProgramID.id, !input.ProgramID.set
 	input.ID = r.PathValue("id")
-	result, err := h.service.UpdateCourse(r.Context(), input, actor)
+	result, err := h.service.UpdateCourse(r.Context(), input.Course, actor)
 	h.respond(w, http.StatusOK, result, err)
 }
 
