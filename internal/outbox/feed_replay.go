@@ -89,7 +89,11 @@ func (o *CatalogOutbox) FeedChanges(ctx context.Context, request catalogsnapshot
 }
 
 func readFeedChanges(rows pgx.Rows, request catalogsnapshot.ChangeRequest, watermark int64) (FeedPage, error) {
-	page := FeedPage{Watermark: watermark, Through: request.After, Events: make([]FeedEvent, 0, request.Limit)}
+	page := FeedPage{
+		Watermark: watermark,
+		Through:   request.After,
+		Events:    make([]FeedEvent, 0, request.Limit),
+	}
 	scanned := 0
 	for rows.Next() {
 		var event FeedEvent

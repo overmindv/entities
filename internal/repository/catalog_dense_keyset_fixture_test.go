@@ -62,10 +62,11 @@ func newDenseKeysetFixture(tb testing.TB, tc sparseCursorCase, count, rare int) 
 }
 
 type denseKeysetSelect struct {
-	read     pg.Table
-	columns  pg.ColumnList
-	name, id pg.ColumnString
-	order    pg.ColumnInteger
+	read    pg.Table
+	columns pg.ColumnList
+	name    pg.ColumnString
+	id      pg.ColumnString
+	order   pg.ColumnInteger
 }
 
 func denseKeysetSelection(store *Postgres, tc sparseCursorCase) denseKeysetSelect {

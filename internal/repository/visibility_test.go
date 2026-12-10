@@ -136,7 +136,9 @@ func TestCatalogVisibilityPublicAndAdmin(t *testing.T) {
 	assertStatus(topicURL+child.ID, nil, http.StatusNotFound)
 	assertStatus(topicURL+child.ID, trusted, http.StatusOK)
 	assertStatus("/v1/validate/topics/"+child.ID, nil, http.StatusNotFound)
-	if found, bindingErr := admin.PublicReads().ValidateBinding(ctx, domain.Binding{TopicID: &child.ID}); bindingErr != nil || found {
+	if found, bindingErr := admin.PublicReads().ValidateBinding(ctx, domain.Binding{
+		TopicID: &child.ID,
+	}); bindingErr != nil || found {
 		t.Error("hidden binding confirmed", found, bindingErr)
 	}
 	code, results := do("/v1/topics?course_id="+course.ID+"&search="+suffix+"&status=active&limit=1", nil)
@@ -221,8 +223,14 @@ func BenchmarkCatalogVisibility(b *testing.B) {
 		name  string
 		store *Postgres
 	}{
-		{name: "base", store: base},
-		{name: "public", store: base.PublicReads()},
+		{
+			name:  "base",
+			store: base,
+		},
+		{
+			name:  "public",
+			store: base.PublicReads(),
+		},
 	} {
 		b.Run(variant.name+"/detail", func(b *testing.B) {
 			b.ReportAllocs()

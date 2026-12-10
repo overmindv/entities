@@ -64,13 +64,27 @@ func TestTopicCourseOffsetHTTPParity(t *testing.T) {
 	handler := topicHandler(t, New(f.pool))
 	for _, role := range []string{"", "admin"} {
 		for _, options := range []domain.ListOptions{
-			{Search: ""},
-			{Search: "Topic 000050"},
-			{Search: `%_path\name`},
-			{Search: "'; SELECT pg_sleep(10); --"},
-			{Status: "active"},
-			{Status: "hidden"},
-			{Status: "draft"},
+			{
+				Search: "",
+			},
+			{
+				Search: "Topic 000050",
+			},
+			{
+				Search: `%_path\name`,
+			},
+			{
+				Search: "'; SELECT pg_sleep(10); --",
+			},
+			{
+				Status: "active",
+			},
+			{
+				Status: "hidden",
+			},
+			{
+				Status: "draft",
+			},
 		} {
 			for _, parent := range []string{cursorCourse, cursorSparseCourse} {
 				assertTopicOffsetHTTP(t, f, handler, role, parent, options)
@@ -127,7 +141,9 @@ func TestTopicCourseOffsetDeepChain(t *testing.T) {
 	if explained.Name != afterCounts.Name || explained.Custom-afterCounts.Custom+explained.Generic-afterCounts.Generic != 1 {
 		t.Fatal("chain EXPLAIN did not use measured statement")
 	}
-	var parsed []struct{ Plan cursorPlan }
+	var parsed []struct {
+		Plan cursorPlan
+	}
 	if err := json.Unmarshal(plan, &parsed); err != nil || len(parsed) != 1 {
 		t.Fatal("invalid chain plan", err)
 	}
@@ -136,10 +152,12 @@ func TestTopicCourseOffsetDeepChain(t *testing.T) {
 		t.Fatal("deep chain repeatedly scans the full parent set", work)
 	}
 	record, err := json.Marshal(struct {
-		Depth                    int
-		ScanRows                 float64
-		Plan                     json.RawMessage
-		Before, After, Explained searchPlanCounts
+		Depth     int
+		ScanRows  float64
+		Plan      json.RawMessage
+		Before    searchPlanCounts
+		After     searchPlanCounts
+		Explained searchPlanCounts
 	}{
 		Depth:     count,
 		ScanRows:  work,

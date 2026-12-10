@@ -43,14 +43,30 @@ func TestRejectsInvalidLearningMetadata(t *testing.T) {
 	t.Parallel()
 	zero, oversized := 0, maxStudyMinutes+1
 	for name, metadata := range map[string]*domain.TopicLearningMetadata{
-		"zero minutes":      {EstimatedMinutes: &zero},
-		"too many minutes":  {EstimatedMinutes: &oversized},
-		"too many outcomes": {Outcomes: make([]string, maxStudyOutcomes+1)},
-		"empty outcome":     {Outcomes: []string{" \t "}},
-		"duplicate outcome": {Outcomes: []string{"Оценить", " оценить "}},
-		"long outcome":      {Outcomes: []string{strings.Repeat("я", maxOutcomeBytes/2+1)}},
-		"control character": {Outcomes: []string{"first\nsecond"}},
-		"invalid UTF-8":     {Outcomes: []string{string([]byte{0xff})}},
+		"zero minutes": {
+			EstimatedMinutes: &zero,
+		},
+		"too many minutes": {
+			EstimatedMinutes: &oversized,
+		},
+		"too many outcomes": {
+			Outcomes: make([]string, maxStudyOutcomes+1),
+		},
+		"empty outcome": {
+			Outcomes: []string{" \t "},
+		},
+		"duplicate outcome": {
+			Outcomes: []string{"Оценить", " оценить "},
+		},
+		"long outcome": {
+			Outcomes: []string{strings.Repeat("я", maxOutcomeBytes/2+1)},
+		},
+		"control character": {
+			Outcomes: []string{"first\nsecond"},
+		},
+		"invalid UTF-8": {
+			Outcomes: []string{string([]byte{0xff})},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

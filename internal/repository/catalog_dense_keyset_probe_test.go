@@ -95,9 +95,18 @@ func benchmarkDenseKeysetPlans(b *testing.B, count int, datasets []string) {
 								name string
 								rank int
 							}{
-								{name: "start", rank: 1},
-								{name: "middle", rank: parentCount / 2},
-								{name: "end", rank: parentCount - 10},
+								{
+									name: "start",
+									rank: 1,
+								},
+								{
+									name: "middle",
+									rank: parentCount / 2,
+								},
+								{
+									name: "end",
+									rank: parentCount - 10,
+								},
 							} {
 								stride := count / 100
 								n := place.rank * stride
@@ -161,23 +170,27 @@ func benchmarkDenseKeysetPlans(b *testing.B, count int, datasets []string) {
 										if explained.Name != after.Name || explained.Custom-after.Custom+explained.Generic-after.Generic != 1 {
 											b.Fatal("dense EXPLAIN did not use measured statement")
 										}
-										var parsed []struct{ Plan cursorPlan }
+										var parsed []struct {
+											Plan cursorPlan
+										}
 										if err := json.Unmarshal(plan, &parsed); err != nil || len(parsed) != 1 {
 											b.Fatal("invalid dense plan", err)
 										}
 										b.ReportMetric(sparseCursorScanRows(parsed[0].Plan), "scan-rows")
 										sql, args := statement.Sql()
 										record, err := json.Marshal(struct {
-											Key                      string
-											Table                    string
-											N                        int
-											CandidateMode            string
-											Query                    string
-											Args                     []any
-											Settings                 json.RawMessage
-											Statistics               json.RawMessage
-											Plan                     json.RawMessage
-											Before, After, Explained searchPlanCounts
+											Key           string
+											Table         string
+											N             int
+											CandidateMode string
+											Query         string
+											Args          []any
+											Settings      json.RawMessage
+											Statistics    json.RawMessage
+											Plan          json.RawMessage
+											Before        searchPlanCounts
+											After         searchPlanCounts
+											Explained     searchPlanCounts
 										}{
 											Key:           key,
 											Table:         tc.table,

@@ -59,28 +59,41 @@ func TestCreateNormalizesEmptyOptionalUUIDs(t *testing.T) {
 	store := &recordingStore{}
 	catalog := New(store)
 
-	if _, err := catalog.CreateUniversity(context.Background(), domain.University{Name: "University", LogoFileID: &empty}, "11111111-1111-1111-1111-111111111111"); err != nil {
+	if _, err := catalog.CreateUniversity(context.Background(), domain.University{
+		Name:       "University",
+		LogoFileID: &empty,
+	}, "11111111-1111-1111-1111-111111111111"); err != nil {
 		t.Fatal(err)
 	}
 	if store.university.LogoFileID != nil {
 		t.Fatalf("logo_file_id должен быть nil, получено %q", *store.university.LogoFileID)
 	}
 
-	if _, err := catalog.CreateProgram(context.Background(), domain.Program{Name: "Program", UniversityID: &empty}, "11111111-1111-1111-1111-111111111111"); err != nil {
+	if _, err := catalog.CreateProgram(context.Background(), domain.Program{
+		Name:         "Program",
+		UniversityID: &empty,
+	}, "11111111-1111-1111-1111-111111111111"); err != nil {
 		t.Fatal(err)
 	}
 	if store.program.UniversityID != nil {
 		t.Fatalf("university_id должен быть nil, получено %q", *store.program.UniversityID)
 	}
 
-	if _, err := catalog.CreateCourse(context.Background(), domain.Course{Name: "Course", ProgramID: &empty}, "11111111-1111-1111-1111-111111111111"); err != nil {
+	if _, err := catalog.CreateCourse(context.Background(), domain.Course{
+		Name:      "Course",
+		ProgramID: &empty,
+	}, "11111111-1111-1111-1111-111111111111"); err != nil {
 		t.Fatal(err)
 	}
 	if store.course.ProgramID != nil {
 		t.Fatalf("program_id должен быть nil, получено %q", *store.course.ProgramID)
 	}
 
-	if _, err := catalog.CreateTopic(context.Background(), domain.Topic{Title: "Topic", CourseID: &empty, ParentTopicID: &empty}, "11111111-1111-1111-1111-111111111111"); err != nil {
+	if _, err := catalog.CreateTopic(context.Background(), domain.Topic{
+		Title:         "Topic",
+		CourseID:      &empty,
+		ParentTopicID: &empty,
+	}, "11111111-1111-1111-1111-111111111111"); err != nil {
 		t.Fatal(err)
 	}
 	if store.topic.CourseID != nil || store.topic.ParentTopicID != nil {
@@ -125,8 +138,15 @@ func TestBuildTopicTree(t *testing.T) {
 	t.Parallel()
 	parentID := "parent"
 	topics := []domain.Topic{
-		{ID: "child", ParentTopicID: &parentID, OrderIndex: 2},
-		{ID: parentID, OrderIndex: 1},
+		{
+			ID:            "child",
+			ParentTopicID: &parentID,
+			OrderIndex:    2,
+		},
+		{
+			ID:         parentID,
+			OrderIndex: 1,
+		},
 	}
 	tree, err := BuildTopicTree(topics)
 	if err != nil {

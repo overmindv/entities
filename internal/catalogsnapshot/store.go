@@ -63,7 +63,9 @@ type Store struct {
 }
 
 func New(pool *pgxpool.Pool) *Store {
-	return &Store{pool: pool}
+	return &Store{
+		pool: pool,
+	}
 }
 
 type graphKey struct {

@@ -22,7 +22,12 @@ type goalTemplateStoreStub struct {
 
 func (s *goalTemplateStoreStub) PublishGoalTemplate(_ context.Context, program, id, _ string, version int64, input domain.GoalTemplateInput) (domain.GoalTemplateVersion, bool, error) {
 	s.published++
-	s.version = domain.GoalTemplateVersion{ID: id, ProgramID: program, Version: version, GoalTemplateInput: input}
+	s.version = domain.GoalTemplateVersion{
+		ID:                id,
+		ProgramID:         program,
+		Version:           version,
+		GoalTemplateInput: input,
+	}
 
 	return s.version, s.published == 1, nil
 }
@@ -41,7 +46,9 @@ func (s *goalTemplateStoreStub) ListGoalTemplates(_ context.Context, program, af
 		return domain.GoalTemplatePage{}, goalTemplateBadRequest("unexpected query")
 	}
 
-	return domain.GoalTemplatePage{Items: []domain.GoalTemplateVersion{s.version}}, nil
+	return domain.GoalTemplatePage{
+		Items: []domain.GoalTemplateVersion{s.version},
+	}, nil
 }
 
 func TestGoalTemplateRoutes(t *testing.T) {

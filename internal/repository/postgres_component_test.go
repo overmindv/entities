@@ -53,7 +53,10 @@ func TestListUniversitiesSearchIsCaseInsensitive(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.DeleteUniversity(context.Background(), created.ID, actor) })
 
-	items, err := store.ListUniversities(t.Context(), domain.ListOptions{Search: "вшэ", Limit: 20})
+	items, err := store.ListUniversities(t.Context(), domain.ListOptions{
+		Search: "вшэ",
+		Limit:  20,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,13 +71,17 @@ func TestListUniversitiesFiltersStatus(t *testing.T) {
 	ctx := t.Context()
 	actor, label := uuid.NewString(), uuid.NewString()
 	active, err := store.CreateUniversity(ctx, domain.University{
-		Name: label + " active", Status: domain.StatusActive, CreatedBy: actor,
+		Name:      label + " active",
+		Status:    domain.StatusActive,
+		CreatedBy: actor,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	hidden, err := store.CreateUniversity(ctx, domain.University{
-		Name: label + " hidden", Status: domain.StatusHidden, CreatedBy: actor,
+		Name:      label + " hidden",
+		Status:    domain.StatusHidden,
+		CreatedBy: actor,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +92,9 @@ func TestListUniversitiesFiltersStatus(t *testing.T) {
 	})
 
 	items, err := store.ListUniversities(ctx, domain.ListOptions{
-		Search: label, Status: string(domain.StatusActive), Limit: 10,
+		Search: label,
+		Status: string(domain.StatusActive),
+		Limit:  10,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -110,25 +119,50 @@ func TestPostgresCatalogOutboxRollback(t *testing.T) {
 		}
 	}
 
-	u, err := healthy.CreateUniversity(ctx, domain.University{Name: label, Status: domain.StatusDraft, CreatedBy: actor})
+	u, err := healthy.CreateUniversity(ctx, domain.University{
+		Name:      label,
+		Status:    domain.StatusDraft,
+		CreatedBy: actor,
+	})
 	check(err)
 	p, err := healthy.CreateProgram(ctx, domain.Program{
-		Name: label, DegreeLevel: "bachelor", Status: domain.StatusDraft, CreatedBy: actor, UniversityID: &u.ID,
+		Name:         label,
+		DegreeLevel:  "bachelor",
+		Status:       domain.StatusDraft,
+		CreatedBy:    actor,
+		UniversityID: &u.ID,
 	})
 	check(err)
 	c, err := healthy.CreateCourse(ctx, domain.Course{
-		Name: label, Slug: label, Status: domain.StatusDraft, CreatedBy: actor, ProgramID: &p.ID,
+		Name:      label,
+		Slug:      label,
+		Status:    domain.StatusDraft,
+		CreatedBy: actor,
+		ProgramID: &p.ID,
 	})
 	check(err)
 	a, err := healthy.CreateTopic(ctx, domain.Topic{
-		Title: label, Slug: label, Difficulty: "basic", Status: domain.StatusDraft, CreatedBy: actor, CourseID: &c.ID,
+		Title:      label,
+		Slug:       label,
+		Difficulty: "basic",
+		Status:     domain.StatusDraft,
+		CreatedBy:  actor,
+		CourseID:   &c.ID,
 	})
 	check(err)
 	b, err := healthy.CreateTopic(ctx, domain.Topic{
-		Title: label + "-ref", Slug: label + "-ref", Difficulty: "basic", Status: domain.StatusDraft, CreatedBy: actor, CourseID: &c.ID,
+		Title:      label + "-ref",
+		Slug:       label + "-ref",
+		Difficulty: "basic",
+		Status:     domain.StatusDraft,
+		CreatedBy:  actor,
+		CourseID:   &c.ID,
 	})
 	check(err)
-	pair := domain.TopicPrerequisite{TopicID: b.ID, PrerequisiteTopicID: a.ID}
+	pair := domain.TopicPrerequisite{
+		TopicID:             b.ID,
+		PrerequisiteTopicID: a.ID,
+	}
 	newLabel := label + "-new"
 
 	read := func(t *testing.T, query string, args ...any) string {
@@ -187,14 +221,26 @@ func TestPostgresCatalogOutboxRollback(t *testing.T) {
 	}
 
 	type fixture struct {
-		kind, table, nameColumn, id string
-		create, update, hide        func(*Postgres) error
+		kind       string
+		table      string
+		nameColumn string
+		id         string
+		create     func(*Postgres) error
+		update     func(*Postgres) error
+		hide       func(*Postgres) error
 	}
 	for _, f := range []fixture{
 		{
-			kind: "university", table: "universities", nameColumn: "name", id: u.ID,
+			kind:       "university",
+			table:      "universities",
+			nameColumn: "name",
+			id:         u.ID,
 			create: func(r *Postgres) error {
-				_, err := r.CreateUniversity(ctx, domain.University{Name: newLabel, Status: domain.StatusDraft, CreatedBy: actor})
+				_, err := r.CreateUniversity(ctx, domain.University{
+					Name:      newLabel,
+					Status:    domain.StatusDraft,
+					CreatedBy: actor,
+				})
 
 				return err
 			},
@@ -212,7 +258,10 @@ func TestPostgresCatalogOutboxRollback(t *testing.T) {
 			},
 		},
 		{
-			kind: "program", table: "programs", nameColumn: "name", id: p.ID,
+			kind:       "program",
+			table:      "programs",
+			nameColumn: "name",
+			id:         p.ID,
 			create: func(r *Postgres) error {
 				item := p
 				item.Name = newLabel
@@ -234,7 +283,10 @@ func TestPostgresCatalogOutboxRollback(t *testing.T) {
 			},
 		},
 		{
-			kind: "course", table: "courses", nameColumn: "name", id: c.ID,
+			kind:       "course",
+			table:      "courses",
+			nameColumn: "name",
+			id:         c.ID,
 			create: func(r *Postgres) error {
 				item := c
 				item.Name, item.Slug = newLabel, newLabel
@@ -256,7 +308,10 @@ func TestPostgresCatalogOutboxRollback(t *testing.T) {
 			},
 		},
 		{
-			kind: "topic", table: "topics", nameColumn: "title", id: a.ID,
+			kind:       "topic",
+			table:      "topics",
+			nameColumn: "title",
+			id:         a.ID,
 			create: func(r *Postgres) error {
 				item := a
 				item.Title, item.Slug = newLabel, newLabel
@@ -295,8 +350,10 @@ func TestPostgresCatalogOutboxRollback(t *testing.T) {
 		return r.RemovePrerequisite(ctx, b.ID, a.ID, actor)
 	})
 	for _, f := range []struct {
-		kind, table, id string
-		remove          func(*Postgres, context.Context, string, string) error
+		kind   string
+		table  string
+		id     string
+		remove func(*Postgres, context.Context, string, string) error
 	}{
 		{"topic", "topics", a.ID, (*Postgres).DeleteTopic},
 		{"course", "courses", c.ID, (*Postgres).DeleteCourse},
@@ -310,7 +367,11 @@ func TestPostgresCatalogOutboxRollback(t *testing.T) {
 
 func BenchmarkCreateUniversityWithEvent(b *testing.B) {
 	store := New(testCatalogPool(b, ""))
-	input := domain.University{Name: "benchmark", Status: domain.StatusDraft, CreatedBy: uuid.NewString()}
+	input := domain.University{
+		Name:      "benchmark",
+		Status:    domain.StatusDraft,
+		CreatedBy: uuid.NewString(),
+	}
 	if _, err := store.CreateUniversity(b.Context(), input); err != nil {
 		b.Fatal(err)
 	}

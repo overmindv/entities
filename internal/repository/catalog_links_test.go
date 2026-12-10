@@ -12,23 +12,53 @@ func TestCatalogLinksCanBeAttachedAndCleared(t *testing.T) {
 	ctx := t.Context()
 	store := New(testCatalogPool(t, ""))
 	actor := uuid.NewString()
-	u, err := store.CreateUniversity(ctx, domain.University{Name: actor, Status: domain.StatusActive, CreatedBy: actor})
+	u, err := store.CreateUniversity(ctx, domain.University{
+		Name:      actor,
+		Status:    domain.StatusActive,
+		CreatedBy: actor,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := store.CreateProgram(ctx, domain.Program{Name: actor, DegreeLevel: "other", Status: domain.StatusActive, CreatedBy: actor, UpdatedBy: actor})
+	p, err := store.CreateProgram(ctx, domain.Program{
+		Name:        actor,
+		DegreeLevel: "other",
+		Status:      domain.StatusActive,
+		CreatedBy:   actor,
+		UpdatedBy:   actor,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := store.CreateCourse(ctx, domain.Course{Name: actor, Slug: actor, Status: domain.StatusActive, CreatedBy: actor, UpdatedBy: actor})
+	c, err := store.CreateCourse(ctx, domain.Course{
+		Name:      actor,
+		Slug:      actor,
+		Status:    domain.StatusActive,
+		CreatedBy: actor,
+		UpdatedBy: actor,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := store.CreateTopic(ctx, domain.Topic{Title: actor, Slug: actor, Difficulty: "basic", Status: domain.StatusActive, CreatedBy: actor, CourseID: &c.ID})
+	root, err := store.CreateTopic(ctx, domain.Topic{
+		Title:      actor,
+		Slug:       actor,
+		Difficulty: "basic",
+		Status:     domain.StatusActive,
+		CreatedBy:  actor,
+		CourseID:   &c.ID,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	child, err := store.CreateTopic(ctx, domain.Topic{Title: actor, Slug: uuid.NewString(), Difficulty: "basic", Status: domain.StatusActive, CreatedBy: actor, UpdatedBy: actor})
+	child, err := store.CreateTopic(ctx, domain.Topic{
+		Title:      actor,
+		Slug:       uuid.NewString(),
+		Difficulty: "basic",
+		Status:     domain.StatusActive,
+		CreatedBy:  actor,
+		UpdatedBy:  actor,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -144,7 +144,11 @@ func TestUniversityLogoMutations(t *testing.T) {
 			updated.LogoFileID = &file
 			updated.UpdatedBy = updatedBy
 			_, updateErr := store.UpdateUniversity(ctx, updated, &firstLogo)
-			results <- mutation{file: file, actor: updatedBy, err: updateErr}
+			results <- mutation{
+				file:  file,
+				actor: updatedBy,
+				err:   updateErr,
+			}
 		}()
 	}
 	var winner mutation
@@ -192,7 +196,10 @@ func TestUniversityLogoRepair(t *testing.T) {
 	store := New(pool)
 	actor, file, replacement := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	item, createErr := store.CreateUniversity(ctx, domain.University{
-		Name: "Logo repair " + uuid.NewString(), Status: domain.StatusDraft, CreatedBy: actor, LogoFileID: &file,
+		Name:       "Logo repair " + uuid.NewString(),
+		Status:     domain.StatusDraft,
+		CreatedBy:  actor,
+		LogoFileID: &file,
 	})
 	if createErr != nil {
 		t.Fatal(createErr)

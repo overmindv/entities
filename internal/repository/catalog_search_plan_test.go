@@ -142,7 +142,11 @@ func TestCatalogSearchExplainPreparedSession(t *testing.T) {
 	}
 	for _, keyset := range []bool{false, true} {
 		for _, needle := range []string{searchCommonNeedle, "' OR true -- \\"} {
-			options := domain.ListOptions{Search: needle, Limit: 20, CursorPage: keyset}
+			options := domain.ListOptions{
+				Search:     needle,
+				Limit:      20,
+				CursorPage: keyset,
+			}
 			if keyset {
 				options.After = &position
 			}
@@ -172,7 +176,10 @@ func TestCatalogSearchExplainPreparedSession(t *testing.T) {
 		}
 	}
 	f.pool.Reset()
-	resetOptions := domain.ListOptions{Search: searchCommonNeedle, Limit: 20}
+	resetOptions := domain.ListOptions{
+		Search: searchCommonNeedle,
+		Limit:  20,
+	}
 	if _, resetErr := reader.ListUniversities(t.Context(), resetOptions); resetErr != nil {
 		t.Fatal(resetErr)
 	}

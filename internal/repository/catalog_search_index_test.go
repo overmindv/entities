@@ -28,7 +28,11 @@ func TestCatalogSearchIndexRowsAndCursors(t *testing.T) {
 				}
 				for _, needle := range append(searchNeedles(), searchInjectionNeedle) {
 					for _, mode := range []string{searchLegacyMode, searchCursorMode, searchAfterMode} {
-						options := domain.ListOptions{Search: needle, Limit: 20, CursorPage: mode != searchLegacyMode}
+						options := domain.ListOptions{
+							Search:     needle,
+							Limit:      20,
+							CursorPage: mode != searchLegacyMode,
+						}
 						if mode == searchAfterMode {
 							options.After = &position
 						}
@@ -58,7 +62,11 @@ func TestCatalogSearchIndexRowsAndCursors(t *testing.T) {
 			if tc.name == string(domain.CatalogPrograms)+"/"+cursorUniversity ||
 				tc.name == string(domain.CatalogCourses)+"/"+cursorProgram ||
 				tc.name == string(domain.CatalogTopics)+"/"+cursorCourse {
-				ids, loadErr := tc.load(t.Context(), domain.ListOptions{Search: searchCommonNeedle, Limit: 20, CursorPage: keyset})
+				ids, loadErr := tc.load(t.Context(), domain.ListOptions{
+					Search:     searchCommonNeedle,
+					Limit:      20,
+					CursorPage: keyset,
+				})
 				if loadErr != nil || len(ids) != 0 {
 					t.Fatal("hidden university leaked through indexed search", tc.name, loadErr)
 				}

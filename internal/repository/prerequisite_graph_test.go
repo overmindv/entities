@@ -43,8 +43,14 @@ func TestConcurrentPrerequisitesRejectCycle(t *testing.T) {
 	}
 	results := make(chan error, 2)
 	for _, edge := range []domain.TopicPrerequisite{
-		{TopicID: a, PrerequisiteTopicID: b},
-		{TopicID: b, PrerequisiteTopicID: a},
+		{
+			TopicID:             a,
+			PrerequisiteTopicID: b,
+		},
+		{
+			TopicID:             b,
+			PrerequisiteTopicID: a,
+		},
 	} {
 		go func() {
 			_, addErr := catalog.AddPrerequisite(ctx, edge, actor)
@@ -92,7 +98,10 @@ func TestPrerequisiteScopeAndIndirectCycle(t *testing.T) {
 	seedPrerequisiteTopics(t, ctx, pool, []string{d}, &other, actor)
 	seedPrerequisiteTopics(t, ctx, pool, []string{backlog, backlogPeer}, nil, actor)
 	add := func(from, to string) error {
-		_, err := catalog.AddPrerequisite(ctx, domain.TopicPrerequisite{TopicID: from, PrerequisiteTopicID: to}, actor)
+		_, err := catalog.AddPrerequisite(ctx, domain.TopicPrerequisite{
+			TopicID:             from,
+			PrerequisiteTopicID: to,
+		}, actor)
 
 		return err
 	}
@@ -137,7 +146,10 @@ func BenchmarkAddPrerequisite(b *testing.B) {
 				    LATERAL generate_series(2, cardinality(ids)-1) i`, ids); err != nil {
 				b.Fatal(err)
 			}
-			edge := domain.TopicPrerequisite{TopicID: ids[0], PrerequisiteTopicID: ids[1]}
+			edge := domain.TopicPrerequisite{
+				TopicID:             ids[0],
+				PrerequisiteTopicID: ids[1],
+			}
 			for b.Loop() {
 				if _, err := catalog.AddPrerequisite(ctx, edge, actor); err != nil {
 					b.Fatal(err)

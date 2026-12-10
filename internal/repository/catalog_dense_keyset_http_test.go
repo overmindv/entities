@@ -116,7 +116,10 @@ func TestDenseKeysetMixedKeys(t *testing.T) {
 				if public {
 					store, role = store.PublicReads(), ""
 				}
-				options := domain.ListOptions{Limit: 20, CursorPage: true}
+				options := domain.ListOptions{
+					Limit:      20,
+					CursorPage: true,
+				}
 				expected := denseKeysetLoad(t, f, tc, denseKeysetReference(store, tc, options))
 				query := url.Values{tc.parentColumn: {tc.parent}, "limit": {"3"}}
 				actual := denseKeysetHTTPIDs(t, topicHandler(t, New(f.pool)), tc.table, query, role)
@@ -137,7 +140,11 @@ func TestDenseKeysetMixedKeys(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			options := domain.ListOptions{Limit: 20, CursorPage: true, After: &position}
+			options := domain.ListOptions{
+				Limit:      20,
+				CursorPage: true,
+				After:      &position,
+			}
 			publicStore := New(f.pool).PublicReads()
 			if ids := denseKeysetLoad(t, f, tc, denseKeysetPage(publicStore, tc, options)); len(ids) == 0 {
 				t.Fatal("visibility fixture has no continuation before hiding the ancestor")
