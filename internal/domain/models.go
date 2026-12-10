@@ -48,6 +48,8 @@ type Program struct {
 	CreatedAt    time.Time  `json:"created_at"`
 	UpdatedAt    time.Time  `json:"updated_at"`
 	DeletedAt    *time.Time `json:"deleted_at,omitempty"`
+
+	KeepUniversityID bool `json:"-"`
 }
 
 // Course описывает курс внутри программы или backlog-курс без программы.
@@ -65,6 +67,8 @@ type Course struct {
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 	DeletedAt   *time.Time `json:"deleted_at,omitempty"`
+
+	KeepProgramID bool `json:"-"`
 }
 
 // Topic описывает тему внутри курса или backlog-тему без курса.
@@ -84,6 +88,9 @@ type Topic struct {
 	UpdatedAt        time.Time              `json:"updated_at"`
 	DeletedAt        *time.Time             `json:"deleted_at,omitempty"`
 	LearningMetadata *TopicLearningMetadata `json:"learning_metadata,omitempty"`
+
+	KeepCourseID      bool `json:"-"`
+	KeepParentTopicID bool `json:"-"`
 }
 
 type TopicLearningMetadata struct {

@@ -56,7 +56,7 @@ func insertCatalogEventWithReset(ctx context.Context, tx pgx.Tx, eventType, aggr
 	return nil
 }
 
-func catalogScopeLock(prefix string, courseID pg.ColumnString) pg.Expression {
+func catalogScopeLock(prefix string, courseID pg.StringExpression) pg.Expression {
 	scope := pg.StringExp(pg.COALESCE(pg.CAST(courseID).AS_TEXT(), pg.Text("backlog")))
 
 	return pg.Func("pg_advisory_xact_lock", pg.Func("hashtextextended", pg.Text(prefix).CONCAT(scope), pg.Int64(0)))
@@ -110,7 +110,7 @@ func checkPrerequisite(ctx context.Context, tx pgx.Tx, item domain.TopicPrerequi
 	return nil
 }
 
-func checkTopicMove(ctx context.Context, tx pgx.Tx, topicID, parentID string, courseID *string) error {
+func checkTopicMove(ctx context.Context, tx pgx.Tx, topicID *string, parentID string, courseID *string) error {
 	var root, cycle, invalidParent bool
 	t := topics
 	p := topics.AS("parent")
@@ -134,6 +134,70 @@ func checkTopicMove(ctx context.Context, tx pgx.Tx, topicID, parentID string, co
 	}
 	if cycle || !root {
 		return apperror.New(apperror.TopicHierarchyCycle, "обнаружен цикл иерархии тем", 409)
+	}
+
+	return nil
+}
+
+// lockTopicTrees берёт курс и назначение в одинаковом порядке для встречных переносов.
+func lockTopicTrees(ctx context.Context, tx pgx.Tx, previous, next *string) error {
+	if previous != nil && (next == nil || *previous > *next) {
+		previous, next = next, previous
+	}
+	if _, err := db.Exec(ctx, tx, pg.SELECT(catalogScopeLock("entities:topic-tree:", db.UUID(previous)))); err != nil {
+		return err
+	}
+	if !sameOptionalString(previous, next) {
+		_, err := db.Exec(ctx, tx, pg.SELECT(catalogScopeLock("entities:topic-tree:", db.UUID(next))))
+
+		return err
+	}
+
+	return nil
+}
+
+func lockTopicForUpdate(ctx context.Context, tx pgx.Tx, current pg.BoolExpression, destination *string, keepCourse bool) (*string, *string, error) {
+	t := topics
+	var oldCourse *string
+	if err := db.QueryRow(ctx, tx, t.SELECT(t.CourseID).WHERE(current)).Scan(&oldCourse); err != nil {
+		return nil, nil, translateNotFound(err, apperror.TopicNotFound)
+	}
+	if keepCourse {
+		destination = oldCourse
+	}
+	if err := lockTopicTrees(ctx, tx, oldCourse, destination); err != nil {
+		return nil, nil, err
+	}
+	var course, parent *string
+	if err := db.QueryRow(ctx, tx, t.SELECT(t.CourseID, t.ParentTopicID).WHERE(current).FOR(pg.UPDATE())).Scan(&course, &parent); err != nil {
+		return nil, nil, translateNotFound(err, apperror.TopicNotFound)
+	}
+	if !sameOptionalString(oldCourse, course) {
+		return nil, nil, apperror.New(apperror.ValidationError, "курс темы изменился, откройте тему заново", http.StatusConflict)
+	}
+
+	return course, parent, nil
+}
+
+func checkTopicCourseChange(ctx context.Context, tx pgx.Tx, topicID string, courseID *string) error {
+	if courseID != nil {
+		c := courses
+		var id string
+		err := db.QueryRow(ctx, tx, c.SELECT(c.ID).WHERE(c.ID.EQ(db.UUID(courseID)).AND(c.DeletedAt.IS_NULL())).FOR(pg.SHARE())).Scan(&id)
+		if err != nil {
+			return translateNotFound(err, apperror.CourseNotFound)
+		}
+	}
+	t, p := topics, prerequisites
+	id := db.UUID(topicID)
+	children := pg.EXISTS(t.SELECT(pg.Int32(1)).WHERE(t.ParentTopicID.EQ(id).AND(t.DeletedAt.IS_NULL())))
+	linked := pg.EXISTS(p.SELECT(pg.Int32(1)).WHERE(p.TopicID.EQ(id).OR(p.PrerequisiteTopicID.EQ(id))))
+	var blocked bool
+	if err := db.QueryRow(ctx, tx, pg.SELECT(children.OR(linked))).Scan(&blocked); err != nil {
+		return err
+	}
+	if blocked {
+		return apperror.New(apperror.InvalidParentTopic, "сначала уберите дочерние темы и связи с пререквизитами", http.StatusUnprocessableEntity)
 	}
 
 	return nil
