@@ -11,7 +11,9 @@ import (
 
 func BenchmarkTopicOffsetPages(b *testing.B) {
 	for _, dataset := range []topicOffsetDataset{
-		{name: "short"},
+		{
+			name: "short",
+		},
 		{
 			name: "mixed-1",
 			long: 100,
@@ -99,13 +101,15 @@ func BenchmarkTopicOffsetPages(b *testing.B) {
 							b.Fatal("EXPLAIN did not use measured prepared statement")
 						}
 						record, err := json.Marshal(struct {
-							Dataset                  string
-							Phase                    string
-							Mode                     string
-							N                        int
-							Settings                 json.RawMessage
-							Plan                     json.RawMessage
-							Before, After, Explained searchPlanCounts
+							Dataset   string
+							Phase     string
+							Mode      string
+							N         int
+							Settings  json.RawMessage
+							Plan      json.RawMessage
+							Before    searchPlanCounts
+							After     searchPlanCounts
+							Explained searchPlanCounts
 						}{
 							Dataset:   dataset.name,
 							Phase:     phase,

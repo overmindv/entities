@@ -19,9 +19,14 @@ func TestTopicTreeNodeBudget(t *testing.T) {
 			t.Parallel()
 			topics := make([]domain.Topic, count)
 			for i := range topics {
-				topics[i] = domain.Topic{ID: fmt.Sprintf("topic-%d", i), OrderIndex: i}
+				topics[i] = domain.Topic{
+					ID:         fmt.Sprintf("topic-%d", i),
+					OrderIndex: i,
+				}
 			}
-			tree, err := New(treeBenchmarkStore{topics: topics}).TopicTree(t.Context(), "")
+			tree, err := New(treeBenchmarkStore{
+				topics: topics,
+			}).TopicTree(t.Context(), "")
 			if count > domain.MaxTopicTreeNodes {
 				assertTreeError(t, tree, err, apperror.TopicTreeLimitExceeded)
 
@@ -41,7 +46,9 @@ func TestTopicTreeDepthBudget(t *testing.T) {
 			t.Parallel()
 			topics := make([]domain.Topic, depth)
 			for i := range topics {
-				topics[i] = domain.Topic{ID: fmt.Sprintf("topic-%d", i)}
+				topics[i] = domain.Topic{
+					ID: fmt.Sprintf("topic-%d", i),
+				}
 				if i > 0 {
 					topics[i].ParentTopicID = &topics[i-1].ID
 				}
@@ -67,11 +74,49 @@ func TestTopicTreeRejectsInvalidHierarchy(t *testing.T) {
 		name   string
 		topics []domain.Topic
 	}{
-		{name: "missing parent", topics: []domain.Topic{{ID: first, ParentTopicID: &second}}},
-		{name: "duplicate", topics: []domain.Topic{{ID: first}, {ID: first}}},
-		{name: "self cycle", topics: []domain.Topic{{ID: first, ParentTopicID: &first}}},
-		{name: "cycle", topics: []domain.Topic{{ID: first, ParentTopicID: &second}, {ID: second, ParentTopicID: &first}}},
-		{name: "different courses", topics: []domain.Topic{{ID: first, CourseID: &leftCourse}, {ID: second, CourseID: &rightCourse, ParentTopicID: &first}}},
+		{
+			name: "missing parent",
+			topics: []domain.Topic{{
+				ID:            first,
+				ParentTopicID: &second,
+			}},
+		},
+		{
+			name: "duplicate",
+			topics: []domain.Topic{{
+				ID: first,
+			}, {
+				ID: first,
+			}},
+		},
+		{
+			name: "self cycle",
+			topics: []domain.Topic{{
+				ID:            first,
+				ParentTopicID: &first,
+			}},
+		},
+		{
+			name: "cycle",
+			topics: []domain.Topic{{
+				ID:            first,
+				ParentTopicID: &second,
+			}, {
+				ID:            second,
+				ParentTopicID: &first,
+			}},
+		},
+		{
+			name: "different courses",
+			topics: []domain.Topic{{
+				ID:       first,
+				CourseID: &leftCourse,
+			}, {
+				ID:            second,
+				CourseID:      &rightCourse,
+				ParentTopicID: &first,
+			}},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -88,10 +133,24 @@ func TestTopicTreeLateParentAndStableOrder(t *testing.T) {
 	t.Parallel()
 	parent := "ordered-root"
 	topics := []domain.Topic{
-		{ID: "second", ParentTopicID: &parent, OrderIndex: 2},
-		{ID: "first", ParentTopicID: &parent, OrderIndex: 1},
-		{ID: "third", ParentTopicID: &parent, OrderIndex: 2},
-		{ID: parent},
+		{
+			ID:            "second",
+			ParentTopicID: &parent,
+			OrderIndex:    2,
+		},
+		{
+			ID:            "first",
+			ParentTopicID: &parent,
+			OrderIndex:    1,
+		},
+		{
+			ID:            "third",
+			ParentTopicID: &parent,
+			OrderIndex:    2,
+		},
+		{
+			ID: parent,
+		},
 	}
 	tree, err := BuildTopicTree(topics)
 	if err != nil || len(tree) != 1 || len(tree[0].Children) != 3 {
@@ -127,15 +186,33 @@ func TestTopicTreeNestedJSONBudget(t *testing.T) {
 	root, child := "nested-root", "nested-child"
 	minutes := 90
 	topics := []domain.Topic{
-		{ID: root, Title: "<root>"},
-		{ID: child, ParentTopicID: &root, LearningMetadata: &domain.TopicLearningMetadata{
-			EstimatedMinutes: &minutes,
-			Outcomes:         []string{"first\nsecond", "<third>"},
-		}},
-		{ID: "leaf-a", ParentTopicID: &child},
-		{ID: "leaf-b", ParentTopicID: &child},
-		{ID: "sibling", ParentTopicID: &root},
-		{ID: "another-root"},
+		{
+			ID:    root,
+			Title: "<root>",
+		},
+		{
+			ID:            child,
+			ParentTopicID: &root,
+			LearningMetadata: &domain.TopicLearningMetadata{
+				EstimatedMinutes: &minutes,
+				Outcomes:         []string{"first\nsecond", "<third>"},
+			},
+		},
+		{
+			ID:            "leaf-a",
+			ParentTopicID: &child,
+		},
+		{
+			ID:            "leaf-b",
+			ParentTopicID: &child,
+		},
+		{
+			ID:            "sibling",
+			ParentTopicID: &root,
+		},
+		{
+			ID: "another-root",
+		},
 	}
 	tree, err := BuildTopicTree(topics)
 	if err != nil {
@@ -167,7 +244,9 @@ func TestTopicTreeNestedJSONBudget(t *testing.T) {
 
 func TestTopicTreeExactJSONBudget(t *testing.T) {
 	t.Parallel()
-	topic := domain.Topic{ID: "budget"}
+	topic := domain.Topic{
+		ID: "budget",
+	}
 	base, err := json.Marshal(topic)
 	if err != nil {
 		t.Error(err)

@@ -29,7 +29,9 @@ func TestOutboxMetricsDoNotExposeEventData(t *testing.T) {
 
 	store := NewCatalogOutbox(nil, "private.fixture")
 	handler := NewMonitor(store).Handler()
-	if err := store.MarkClaimFailed(t.Context(), parker.OutboxRecord{ID: "fixture-event"}); !errors.Is(err, ErrClaimLost) {
+	if err := store.MarkClaimFailed(t.Context(), parker.OutboxRecord{
+		ID: "fixture-event",
+	}); !errors.Is(err, ErrClaimLost) {
 		t.Fatal("expected missing claim rejection:", err)
 	}
 	result := httptest.NewRecorder()

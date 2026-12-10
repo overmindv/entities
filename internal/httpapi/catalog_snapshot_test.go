@@ -24,14 +24,21 @@ func (s *snapshotStub) Snapshot(_ context.Context, request catalogsnapshot.Snaps
 	s.page = request
 	s.calls++
 
-	return catalogsnapshot.SnapshotPage{Watermark: 17, Records: []catalogsnapshot.GraphRow{}}, s.err
+	return catalogsnapshot.SnapshotPage{
+		Watermark: 17,
+		Records:   []catalogsnapshot.GraphRow{},
+	}, s.err
 }
 
 func (s *snapshotStub) Changes(_ context.Context, request catalogsnapshot.ChangeRequest) (catalogsnapshot.ChangePage, error) {
 	s.events = request
 	s.calls++
 
-	return catalogsnapshot.ChangePage{Watermark: 19, Through: 19, Changes: []catalogsnapshot.Change{}}, s.err
+	return catalogsnapshot.ChangePage{
+		Watermark: 19,
+		Through:   19,
+		Changes:   []catalogsnapshot.Change{},
+	}, s.err
 }
 
 func TestCatalogSnapshotRoutes(t *testing.T) {

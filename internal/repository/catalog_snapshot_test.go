@@ -102,9 +102,15 @@ func TestPostgresCatalogSnapshotReplay(t *testing.T) {
 		return item
 	}
 	a, b, c := createTopic("alpha"), createTopic("beta"), createTopic("gamma")
-	_, err := catalog.AddPrerequisite(ctx, domain.TopicPrerequisite{TopicID: a.ID, PrerequisiteTopicID: b.ID}, actor)
+	_, err := catalog.AddPrerequisite(ctx, domain.TopicPrerequisite{
+		TopicID:             a.ID,
+		PrerequisiteTopicID: b.ID,
+	}, actor)
 	check(err)
-	_, err = catalog.AddPrerequisite(ctx, domain.TopicPrerequisite{TopicID: c.ID, PrerequisiteTopicID: b.ID}, actor)
+	_, err = catalog.AddPrerequisite(ctx, domain.TopicPrerequisite{
+		TopicID:             c.ID,
+		PrerequisiteTopicID: b.ID,
+	}, actor)
 	check(err)
 
 	rename := func(title string) pgx.Tx {
@@ -127,7 +133,9 @@ func TestPostgresCatalogSnapshotReplay(t *testing.T) {
 	}
 
 	writer := rename("changed")
-	first, err := snapshots.Snapshot(ctx, catalogsnapshot.SnapshotRequest{Limit: 1})
+	first, err := snapshots.Snapshot(ctx, catalogsnapshot.SnapshotRequest{
+		Limit: 1,
+	})
 	check(err)
 	if len(first.Records) != 1 || first.NextCursor == "" {
 		t.Fatal("missing first page")
@@ -135,11 +143,18 @@ func TestPostgresCatalogSnapshotReplay(t *testing.T) {
 	check(writer.Commit(ctx))
 	check(rename("rolled back").Rollback(ctx))
 	check(catalog.RemovePrerequisite(ctx, a.ID, b.ID, actor))
-	_, err = catalog.AddPrerequisite(ctx, domain.TopicPrerequisite{TopicID: a.ID, PrerequisiteTopicID: c.ID}, actor)
+	_, err = catalog.AddPrerequisite(ctx, domain.TopicPrerequisite{
+		TopicID:             a.ID,
+		PrerequisiteTopicID: c.ID,
+	}, actor)
 	check(err)
 	check(catalog.DeleteTopic(ctx, b.ID, actor))
 	d := createTopic("delta")
-	_, err = catalog.CreateUniversity(ctx, domain.University{Name: actor, Status: domain.StatusDraft, CreatedBy: actor})
+	_, err = catalog.CreateUniversity(ctx, domain.University{
+		Name:      actor,
+		Status:    domain.StatusDraft,
+		CreatedBy: actor,
+	})
 	check(err)
 
 	state := readSnapshot(t, ctx, snapshots, first)
@@ -152,7 +167,10 @@ func TestPostgresCatalogSnapshotReplay(t *testing.T) {
 		t.Fatal("new topic leaked into earlier snapshot")
 	}
 
-	replay, err := snapshots.Changes(ctx, catalogsnapshot.ChangeRequest{After: first.Watermark, Limit: 2})
+	replay, err := snapshots.Changes(ctx, catalogsnapshot.ChangeRequest{
+		After: first.Watermark,
+		Limit: 2,
+	})
 	check(err)
 	upper := replay.Watermark
 	var changes []catalogsnapshot.Change
@@ -203,7 +221,9 @@ func TestPostgresCatalogSnapshotReplay(t *testing.T) {
 		apply(changes[i])
 	}
 
-	current, err := snapshots.Snapshot(ctx, catalogsnapshot.SnapshotRequest{Limit: 83})
+	current, err := snapshots.Snapshot(ctx, catalogsnapshot.SnapshotRequest{
+		Limit: 83,
+	})
 	check(err)
 	fresh := readSnapshot(t, ctx, snapshots, current)
 	if len(fresh) != len(state) || current.Watermark != upper {
@@ -256,7 +276,10 @@ func TestPostgresCatalogSnapshotReplay(t *testing.T) {
 		t.Fatal("Kafka envelope differs from replay event", envelope)
 	}
 	check(dispatch.MarkClaimSent(ctx, event))
-	published, err := snapshots.Changes(ctx, catalogsnapshot.ChangeRequest{After: first.Watermark, Limit: 1})
+	published, err := snapshots.Changes(ctx, catalogsnapshot.ChangeRequest{
+		After: first.Watermark,
+		Limit: 1,
+	})
 	check(err)
 	if len(published.Changes) != 1 || published.Changes[0].EventID != eventID {
 		t.Fatal("published event lost from replay")

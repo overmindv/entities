@@ -85,19 +85,28 @@ func TestLogoDeliveryAcknowledgesOrRetries(t *testing.T) {
 		completions int
 		retries     int
 	}{
-		{name: "applied", completions: 1},
-		{name: "failed", err: offline, retries: 1},
+		{
+			name:        "applied",
+			completions: 1,
+		},
+		{
+			name:    "failed",
+			err:     offline,
+			retries: 1,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			store := &fixtureStore{intent: domain.LogoBindingIntent{
-				UniversityID: "university",
-				ActorID:      "actor",
-				Version:      7,
-				ClaimToken:   "first",
-				Attempts:     2,
-			}}
+			store := &fixtureStore{
+				intent: domain.LogoBindingIntent{
+					UniversityID: "university",
+					ActorID:      "actor",
+					Version:      7,
+					ClaimToken:   "first",
+					Attempts:     2,
+				},
+			}
 			call := fixtureMedia(func(ctx context.Context, universityID, actorID string, id *string, version int64) error {
 				if _, ok := ctx.Deadline(); !ok || universityID != store.intent.UniversityID ||
 					actorID != store.intent.ActorID || id != nil || version != store.intent.Version {
@@ -120,7 +129,10 @@ func TestLogoDeliveryAcknowledgesOrRetries(t *testing.T) {
 func TestLogoRetryDelayIsBounded(t *testing.T) {
 	t.Parallel()
 
-	delay := delay(domain.LogoBindingIntent{UniversityID: "university", Attempts: 30})
+	delay := delay(domain.LogoBindingIntent{
+		UniversityID: "university",
+		Attempts:     30,
+	})
 	if delay < 512*time.Second || delay >= 513*time.Second {
 		t.Error("retry delay exceeds the cap", delay)
 	}
@@ -139,18 +151,50 @@ func TestLogoReconciliationQueuesOnlyDrift(t *testing.T) {
 		repairs     int
 		retries     int
 	}{
-		{name: "matches", state: domain.LogoBindingState{Version: 7, FileID: &file}, completions: 1},
-		{name: "lost row", state: domain.LogoBindingState{Version: 7}, repairs: 1},
-		{name: "media ahead", state: domain.LogoBindingState{Version: 15, FileID: &other}, repairs: 1},
-		{name: "read error", err: offline, retries: 1},
+		{
+			name: "matches",
+			state: domain.LogoBindingState{
+				Version: 7,
+				FileID:  &file,
+			},
+			completions: 1,
+		},
+		{
+			name: "lost row",
+			state: domain.LogoBindingState{
+				Version: 7,
+			},
+			repairs: 1,
+		},
+		{
+			name: "media ahead",
+			state: domain.LogoBindingState{
+				Version: 15,
+				FileID:  &other,
+			},
+			repairs: 1,
+		},
+		{
+			name:    "read error",
+			err:     offline,
+			retries: 1,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			store := &fixtureStore{intent: domain.LogoBindingIntent{
-				UniversityID: "university", FileID: &file, Version: 7, ClaimToken: "first",
-			}}
-			backend := fixtureLookup{state: test.state, err: test.err}
+			store := &fixtureStore{
+				intent: domain.LogoBindingIntent{
+					UniversityID: "university",
+					FileID:       &file,
+					Version:      7,
+					ClaimToken:   "first",
+				},
+			}
+			backend := fixtureLookup{
+				state: test.state,
+				err:   test.err,
+			}
 			err := NewWorker(store, backend, nil).reconcile(t.Context())
 			if !errors.Is(err, test.err) || store.completions != test.completions ||
 				store.repairs != test.repairs || store.retries != test.retries ||

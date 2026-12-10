@@ -69,7 +69,10 @@ func TestAdminAllowsAdminAndSuperuserRoles(t *testing.T) {
 
 	token := strings.Repeat("a", 32)
 	expected := sha256.Sum256([]byte(token))
-	handler := &Handler{gatewayToken: &expected, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	handler := &Handler{
+		gatewayToken: &expected,
+		logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -97,7 +100,10 @@ func TestAdminRejectsNonUUIDActor(t *testing.T) {
 
 	token := strings.Repeat("a", 32)
 	expected := sha256.Sum256([]byte(token))
-	handler := &Handler{gatewayToken: &expected, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	handler := &Handler{
+		gatewayToken: &expected,
+		logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
 	request := httptest.NewRequest(http.MethodPost, "/v1/universities", nil)
 	request.Header.Set("X-User-ID", "admin-id")
 	request.Header.Set("X-User-Roles", "admin")

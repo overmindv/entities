@@ -146,7 +146,11 @@ func TestConcurrentTopicMovesRejectCycleAndKeepEventSmall(t *testing.T) {
 		go func() {
 			<-start
 			item, updateErr := admin.UpdateTopic(ctx, topic)
-			results <- outcome{topic: item, parent: parent, err: updateErr}
+			results <- outcome{
+				topic:  item,
+				parent: parent,
+				err:    updateErr,
+			}
 		}()
 	}
 	close(start)

@@ -73,7 +73,9 @@ func TestCursorParentBoundary(t *testing.T) {
 		},
 		{
 			name: "nested",
-			plan: cursorPlan{Plans: []cursorPlan{full}},
+			plan: cursorPlan{
+				Plans: []cursorPlan{full},
+			},
 			want: true,
 		},
 		{

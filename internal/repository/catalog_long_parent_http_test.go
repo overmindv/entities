@@ -83,7 +83,9 @@ func TestLongParentHTTP(t *testing.T) {
 					t.Fatal("long-key HTTP did not execute the expected prepared statement")
 				}
 				plan := searchExplainPrepared(t, f, statement, after)
-				var parsed []struct{ Plan cursorPlan }
+				var parsed []struct {
+					Plan cursorPlan
+				}
 				if err = json.Unmarshal(plan, &parsed); err != nil || len(parsed) != 1 {
 					t.Fatal("invalid long parent HTTP plan", err)
 				}
@@ -93,14 +95,16 @@ func TestLongParentHTTP(t *testing.T) {
 				}
 				sql, args := statement.Sql()
 				record, err := json.Marshal(struct {
-					Table                    string
-					Scope                    string
-					Query                    string
-					Args                     []any
-					Statistics               json.RawMessage
-					Indexes                  json.RawMessage
-					Plan                     json.RawMessage
-					Before, After, Explained searchPlanCounts
+					Table      string
+					Scope      string
+					Query      string
+					Args       []any
+					Statistics json.RawMessage
+					Indexes    json.RawMessage
+					Plan       json.RawMessage
+					Before     searchPlanCounts
+					After      searchPlanCounts
+					Explained  searchPlanCounts
 				}{
 					Table:      tc.table,
 					Scope:      scope,

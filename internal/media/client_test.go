@@ -181,11 +181,31 @@ func TestLookupLogoBinding(t *testing.T) {
 		bound   bool
 		err     error
 	}{
-		{name: "bound", body: `{"version":7,"file_id":"` + file + `"}`, version: 7, bound: true},
-		{name: "lost row", body: `{"version":7,"file_id":null}`, version: 7},
-		{name: "missing", body: `{"version":0,"file_id":null}`},
-		{name: "no version", body: `{"file_id":null}`, err: ErrUnavailable},
-		{name: "invalid file ID", body: `{"version":7,"file_id":"not-a-uuid"}`, err: ErrUnavailable},
+		{
+			name:    "bound",
+			body:    `{"version":7,"file_id":"` + file + `"}`,
+			version: 7,
+			bound:   true,
+		},
+		{
+			name:    "lost row",
+			body:    `{"version":7,"file_id":null}`,
+			version: 7,
+		},
+		{
+			name: "missing",
+			body: `{"version":0,"file_id":null}`,
+		},
+		{
+			name: "no version",
+			body: `{"file_id":null}`,
+			err:  ErrUnavailable,
+		},
+		{
+			name: "invalid file ID",
+			body: `{"version":7,"file_id":"not-a-uuid"}`,
+			err:  ErrUnavailable,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

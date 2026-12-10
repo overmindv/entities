@@ -56,7 +56,10 @@ func BenchmarkTopicTextIndexes(b *testing.B) {
 					for _, parent := range []string{"", cursorCourse} {
 						for _, mode := range []string{"offset-first", "offset-deep", "cursor-first", "cursor-deep"} {
 							key := scope + "/" + parent + "/" + mode
-							options := domain.ListOptions{Limit: 20, CursorPage: strings.HasPrefix(mode, "cursor")}
+							options := domain.ListOptions{
+								Limit:      20,
+								CursorPage: strings.HasPrefix(mode, "cursor"),
+							}
 							if strings.HasSuffix(mode, "deep") {
 								if options.CursorPage {
 									position, err := searchPosition(b.Context(), f, "topics/"+parent, "44000000-0000-4000-8000-000000095000")
@@ -97,9 +100,10 @@ func BenchmarkTopicTextIndexes(b *testing.B) {
 								}
 								plan := searchExplainPrepared(b, f, statement, after)
 								record, err := json.Marshal(struct {
-									Key           string
-									Plan          json.RawMessage
-									Before, After searchPlanCounts
+									Key    string
+									Plan   json.RawMessage
+									Before searchPlanCounts
+									After  searchPlanCounts
 								}{phase + "/" + key, plan, before, after})
 								if err != nil {
 									b.Fatal(err)

@@ -216,7 +216,11 @@ func cursorExplain(tb testing.TB, f *cursorFixture, statement pg.Statement) curs
 	var plans []struct {
 		Plan      cursorPlan
 		Execution float64 `json:"Execution Time"`
-		JIT       struct{ Timing struct{ Total float64 } }
+		JIT       struct {
+			Timing struct {
+				Total float64
+			}
+		}
 	}
 	if err := json.Unmarshal(data, &plans); err != nil || len(plans) != 1 {
 		tb.Fatal("invalid query plan", err)

@@ -77,7 +77,10 @@ func TestCatalogFeedReplayMatchesKafka(t *testing.T) {
 	left := create("left", nil)
 	right := create("right", nil)
 	child := create("before move", &left.ID)
-	_, err = admin.AddPrerequisite(ctx, domain.TopicPrerequisite{TopicID: left.ID, PrerequisiteTopicID: right.ID}, actor)
+	_, err = admin.AddPrerequisite(ctx, domain.TopicPrerequisite{
+		TopicID:             left.ID,
+		PrerequisiteTopicID: right.ID,
+	}, actor)
 	check(err)
 	child.ParentTopicID, child.Title, child.UpdatedBy = &right.ID, "moved child", actor
 	child, err = admin.UpdateTopic(ctx, child)
@@ -91,7 +94,10 @@ func TestCatalogFeedReplayMatchesKafka(t *testing.T) {
 	_, err = writer.Exec(ctx, "UPDATE topics SET status='active' WHERE id=$1", right.ID)
 	check(err)
 	check(insertCatalogEvent(ctx, writer, "catalog.topic.updated", "topic", right.ID, actor, right))
-	first, err := dispatch.FeedChanges(ctx, catalogsnapshot.ChangeRequest{After: start, Limit: 2})
+	first, err := dispatch.FeedChanges(ctx, catalogsnapshot.ChangeRequest{
+		After: start,
+		Limit: 2,
+	})
 	check(err)
 	if !first.More || first.Watermark != start+9 {
 		t.Fatal("uncommitted revision changed the replay watermark", first.Watermark)
@@ -126,7 +132,10 @@ func TestCatalogFeedReplayMatchesKafka(t *testing.T) {
 		t.Fatal("late versions would lose the move or hide barrier", original, moved, hidden)
 	}
 
-	next, err := dispatch.FeedChanges(ctx, catalogsnapshot.ChangeRequest{After: first.Watermark, Limit: 2})
+	next, err := dispatch.FeedChanges(ctx, catalogsnapshot.ChangeRequest{
+		After: first.Watermark,
+		Limit: 2,
+	})
 	check(err)
 	later := readFeedReplay(t, ctx, dispatch, next, 2)
 	if len(later) != 3 || later[0].AggregateID != right.ID || !later[0].Visibility.Visible ||
@@ -136,7 +145,11 @@ func TestCatalogFeedReplayMatchesKafka(t *testing.T) {
 	}
 	all := append(pinned, later...)
 	compareFeedKafka(t, ctx, dispatch, all)
-	repeated, err := dispatch.FeedChanges(ctx, catalogsnapshot.ChangeRequest{After: start, Watermark: &next.Watermark, Limit: 200})
+	repeated, err := dispatch.FeedChanges(ctx, catalogsnapshot.ChangeRequest{
+		After:     start,
+		Watermark: &next.Watermark,
+		Limit:     200,
+	})
 	check(err)
 	for i, event := range repeated.Events {
 		if i >= len(all) || !sameFeedEvent(event, all[i]) {

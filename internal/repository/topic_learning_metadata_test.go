@@ -77,7 +77,9 @@ func TestPostgresLearningMetadataContract(t *testing.T) {
 	snapshot := catalogsnapshot.New(pool)
 	handler := topicHandler(t, store)
 	actor := uuid.NewString()
-	initial, err := snapshot.Snapshot(ctx, catalogsnapshot.SnapshotRequest{Limit: 1})
+	initial, err := snapshot.Snapshot(ctx, catalogsnapshot.SnapshotRequest{
+		Limit: 1,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,11 +94,26 @@ func TestPostgresLearningMetadataContract(t *testing.T) {
 		metadata string
 		status   int
 	}{
-		{metadata: `{"estimated_minutes":1201}`, status: http.StatusUnprocessableEntity},
-		{metadata: `{"outcomes":["ok"," OK "]}`, status: http.StatusUnprocessableEntity},
-		{metadata: `{"outcomes":[null]}`, status: http.StatusUnprocessableEntity},
-		{metadata: `{"estimated_minuts":30}`, status: http.StatusBadRequest},
-		{metadata: `[]`, status: http.StatusBadRequest},
+		{
+			metadata: `{"estimated_minutes":1201}`,
+			status:   http.StatusUnprocessableEntity,
+		},
+		{
+			metadata: `{"outcomes":["ok"," OK "]}`,
+			status:   http.StatusUnprocessableEntity,
+		},
+		{
+			metadata: `{"outcomes":[null]}`,
+			status:   http.StatusUnprocessableEntity,
+		},
+		{
+			metadata: `{"estimated_minuts":30}`,
+			status:   http.StatusBadRequest,
+		},
+		{
+			metadata: `[]`,
+			status:   http.StatusBadRequest,
+		},
 	} {
 		invalid := []byte(`{"title":"Study test","learning_metadata":` + input.metadata + `}`)
 		topicRequest(t, handler, actor, "admin", http.MethodPut, path, invalid, input.status)
@@ -108,7 +125,10 @@ func TestPostgresLearningMetadataContract(t *testing.T) {
 	requireLearningMetadata(t, renamed.LearningMetadata, 55, []string{"Compare approaches"})
 	found := requireTopic(t, topicRequest(t, handler, actor, "", http.MethodGet, path, nil, http.StatusOK))
 	requireLearningMetadata(t, found.LearningMetadata, 55, []string{"Compare approaches"})
-	filter := domain.ListOptions{Limit: 1, Search: actor}
+	filter := domain.ListOptions{
+		Limit:  1,
+		Search: actor,
+	}
 	listed, err := store.ListTopics(ctx, "", filter)
 	if err != nil || len(listed) != 1 || listed[0].ID != created.ID {
 		t.Fatal("wrong topic on requested page", len(listed), err)
@@ -116,7 +136,10 @@ func TestPostgresLearningMetadataContract(t *testing.T) {
 	requireLearningMetadata(t, listed[0].LearningMetadata, 55, []string{"Compare approaches"})
 
 	watermark := initial.Watermark + 2
-	first, err := snapshot.Snapshot(ctx, catalogsnapshot.SnapshotRequest{Watermark: &watermark, Limit: 1})
+	first, err := snapshot.Snapshot(ctx, catalogsnapshot.SnapshotRequest{
+		Watermark: &watermark,
+		Limit:     1,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +151,10 @@ func TestPostgresLearningMetadataContract(t *testing.T) {
 	previous := readSnapshot(t, ctx, snapshot, first)["topic/"+created.ID+"/"]
 	requireLearningMetadata(t, graphLearningMetadata(t, previous.Record), 55, []string{"Compare approaches"})
 
-	page, err := snapshot.Changes(ctx, catalogsnapshot.ChangeRequest{After: initial.Watermark, Limit: 10})
+	page, err := snapshot.Changes(ctx, catalogsnapshot.ChangeRequest{
+		After: initial.Watermark,
+		Limit: 10,
+	})
 	if err != nil || len(page.Changes) != 3 || page.Through != initial.Watermark+3 {
 		t.Fatal("invalid or unauthorized updates wrote events", page.Through, len(page.Changes), err)
 	}
@@ -150,9 +176,18 @@ func TestPostgresLearningMetadataContract(t *testing.T) {
 		query string
 		arg   any
 	}{
-		{query: "UPDATE topics SET estimated_study_minutes=$2 WHERE id=$1", arg: 0},
-		{query: "UPDATE topics SET learning_outcomes=$2 WHERE id=$1", arg: []string{strings.Repeat("x", 257)}},
-		{query: "UPDATE topics SET learning_outcomes=$2 WHERE id=$1", arg: []string{"Duplicate", "Duplicate"}},
+		{
+			query: "UPDATE topics SET estimated_study_minutes=$2 WHERE id=$1",
+			arg:   0,
+		},
+		{
+			query: "UPDATE topics SET learning_outcomes=$2 WHERE id=$1",
+			arg:   []string{strings.Repeat("x", 257)},
+		},
+		{
+			query: "UPDATE topics SET learning_outcomes=$2 WHERE id=$1",
+			arg:   []string{"Duplicate", "Duplicate"},
+		},
 	} {
 		_, updateErr := pool.Exec(ctx, test.query, created.ID, test.arg)
 		var pgErr *pgconn.PgError
@@ -216,7 +251,9 @@ func TestPostgresAppliesPilotMetadataToOneCourse(t *testing.T) {
 		fixture.CourseSlug).Scan(&courseID); queryErr != nil {
 		t.Fatal(queryErr)
 	}
-	topics, err := store.ListTopics(ctx, courseID, domain.ListOptions{Limit: 20})
+	topics, err := store.ListTopics(ctx, courseID, domain.ListOptions{
+		Limit: 20,
+	})
 	if err != nil || len(topics) != len(fixture.Topics) {
 		t.Fatal("fixture does not match the selected course", len(topics), err)
 	}

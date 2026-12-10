@@ -268,20 +268,36 @@ func (h cursorHTTPFixture) page(t *testing.T, path string, public bool) cursorPa
 	return page
 }
 
-func cursorRoutes() []struct{ kind, parentKey, parent string } {
-	return []struct{ kind, parentKey, parent string }{
-		{kind: "universities"},
-		{kind: "programs"}, {
+func cursorRoutes() []struct {
+	kind      string
+	parentKey string
+	parent    string
+} {
+	return []struct {
+		kind      string
+		parentKey string
+		parent    string
+	}{
+		{
+			kind: "universities",
+		},
+		{
+			kind: "programs",
+		}, {
 			kind:      "programs",
 			parentKey: "university_id",
 			parent:    cursorUniversity,
 		},
-		{kind: "courses"}, {
+		{
+			kind: "courses",
+		}, {
 			kind:      "courses",
 			parentKey: "program_id",
 			parent:    cursorProgram,
 		},
-		{kind: "topics"}, {
+		{
+			kind: "topics",
+		}, {
 			kind:      "topics",
 			parentKey: "course_id",
 			parent:    cursorCourse,

@@ -7,18 +7,61 @@ import (
 
 func TestTopicSlug(t *testing.T) {
 	t.Parallel()
-	for _, value := range []string{"", "   ", "Explicit SLUG", strings.Repeat("x", 4096)} {
-		if got := topicSlug(value, "Short topic"); got != Slug(value, "Short topic") {
-			t.Error("short title or explicit slug changed")
-		}
+	tests := []struct {
+		name      string
+		value     string
+		title     string
+		truncated bool
+	}{
+		{
+			name:  "short title",
+			title: "Short topic",
+		},
+		{
+			name:  "whitespace uses title",
+			value: "   ",
+			title: "Short topic",
+		},
+		{
+			name:  "explicit slug",
+			value: "Explicit SLUG",
+			title: "Short topic",
+		},
+		{
+			name:  "long explicit slug is preserved",
+			value: strings.Repeat("x", 4096),
+			title: "Short topic",
+		},
+		{
+			name:  "generated slug below limit",
+			title: strings.Repeat("a", maxGeneratedTopicSlugBytes-1),
+		},
+		{
+			name:  "generated slug at limit",
+			title: strings.Repeat("a", maxGeneratedTopicSlugBytes),
+		},
+		{
+			name:      "generated slug above limit",
+			title:     strings.Repeat("a", maxGeneratedTopicSlugBytes+1),
+			truncated: true,
+		},
 	}
-	for _, size := range []int{1023, 1024, 1025} {
-		value := strings.Repeat("a", size)
-		got := topicSlug("", value)
-		if len(got) > maxGeneratedTopicSlugBytes || (size <= maxGeneratedTopicSlugBytes && got != value) {
-			t.Error("slug changed below the boundary or exceeded it", size)
-		}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := topicSlug(test.value, test.title)
+			if test.truncated {
+				if len(got) > maxGeneratedTopicSlugBytes {
+					t.Errorf("generated slug length = %d, want at most %d", len(got), maxGeneratedTopicSlugBytes)
+				}
+			} else if want := Slug(test.value, test.title); got != want {
+				t.Error("slug differs from the regular catalog slug")
+			}
+		})
 	}
+	// Длинные заголовки с общим началом должны давать разные адреса.
 	title := strings.Repeat("Long topic ", 500)
 	first := topicSlug("", title)
 	if len(first) > maxGeneratedTopicSlugBytes || first == "" || first != topicSlug(" ", title) {

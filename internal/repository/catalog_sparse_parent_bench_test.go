@@ -142,7 +142,11 @@ func BenchmarkCatalogSparseParentPlans(b *testing.B) {
 			if positionErr != nil {
 				b.Fatal(positionErr)
 			}
-			options := domain.ListOptions{Limit: 20, CursorPage: true, After: &position}
+			options := domain.ListOptions{
+				Limit:      20,
+				CursorPage: true,
+				After:      &position,
+			}
 			statement := tc.page.statement(options)
 			query, args := statement.Sql()
 			for round := range 12 {

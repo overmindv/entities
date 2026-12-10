@@ -42,12 +42,18 @@ func BenchmarkCatalogSearchIndexes(b *testing.B) {
 							if b.N != 1 && b.N != 20 {
 								b.Fatal("search comparison requires -benchtime=20x")
 							}
-							options := domain.ListOptions{Search: needle, Limit: 20, CursorPage: mode != searchLegacyMode}
+							options := domain.ListOptions{
+								Search:     needle,
+								Limit:      20,
+								CursorPage: mode != searchLegacyMode,
+							}
 							if mode == searchAfterMode || mode == searchLateMode {
 								positionKey := scope + "/" + tc.name
 								pair, ok := positions[positionKey]
 								if !ok {
-									ids, err := tc.load(b.Context(), domain.ListOptions{Limit: 100000})
+									ids, err := tc.load(b.Context(), domain.ListOptions{
+										Limit: 100000,
+									})
 									if err != nil || len(ids) == 0 {
 										b.Fatal("missing cursor scope rows", err)
 									}
@@ -108,7 +114,16 @@ func BenchmarkCatalogSearchIndexes(b *testing.B) {
 								After      searchPlanCounts
 								Explained  searchPlanCounts
 								IndexBytes int64
-							}{Phase: phase, Key: key, Rows: len(items), Plan: plan, Before: before, After: after, Explained: explained, IndexBytes: bytes}
+							}{
+								Phase:      phase,
+								Key:        key,
+								Rows:       len(items),
+								Plan:       plan,
+								Before:     before,
+								After:      after,
+								Explained:  explained,
+								IndexBytes: bytes,
+							}
 							encoded, err := json.Marshal(record)
 							if err != nil {
 								b.Fatal(err)

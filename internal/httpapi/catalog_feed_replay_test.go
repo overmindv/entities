@@ -22,7 +22,11 @@ func (s *feedReplayStub) FeedChanges(_ context.Context, req catalogsnapshot.Chan
 	s.req = req
 	s.calls++
 
-	return outbox.FeedPage{Watermark: 73, Through: 73, Events: []outbox.FeedEvent{}}, s.err
+	return outbox.FeedPage{
+		Watermark: 73,
+		Through:   73,
+		Events:    []outbox.FeedEvent{},
+	}, s.err
 }
 
 func TestCatalogFeedReplayRoute(t *testing.T) {

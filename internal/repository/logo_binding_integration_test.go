@@ -48,7 +48,10 @@ func TestLogoBindingWithMedia(t *testing.T) {
 	}
 	catalog := service.NewWithLogoChecker(store, direct)
 	ctx, stop := context.WithTimeout(t.Context(), 30*time.Second)
-	backend := &firstLogoWriteUnavailable{Client: direct, offline: offline}
+	backend := &firstLogoWriteUnavailable{
+		Client:  direct,
+		offline: offline,
+	}
 	worker := logobindings.NewWorker(store, backend, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	stopped := make(chan error, 1)
 	go func() { stopped <- worker.Run(ctx) }()

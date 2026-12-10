@@ -25,7 +25,10 @@ func TestGoalTemplatePublication(t *testing.T) {
 	base := goalTestTopic(t, store, actor, course)
 	external := goalTestTopic(t, store, actor, otherCourse)
 	absent := uuid.NewString()
-	pair := domain.TopicPrerequisite{TopicID: target, PrerequisiteTopicID: base}
+	pair := domain.TopicPrerequisite{
+		TopicID:             target,
+		PrerequisiteTopicID: base,
+	}
 	if _, err := store.AddPrerequisite(ctx, pair, actor); err != nil {
 		t.Fatal(err)
 	}
@@ -36,12 +39,24 @@ func TestGoalTemplatePublication(t *testing.T) {
 	input := domain.GoalTemplateInput{
 		Title: "Подготовка к экзамену",
 		TargetTopics: []domain.GoalTemplateTarget{
-			{TopicID: target, TargetScoreBPS: 7500},
-			{TopicID: base, TargetScoreBPS: 8500},
+			{
+				TopicID:        target,
+				TargetScoreBPS: 7500,
+			},
+			{
+				TopicID:        base,
+				TargetScoreBPS: 8500,
+			},
 		},
 	}
 	for _, topic := range []string{external, absent} {
-		invalid := domain.GoalTemplateInput{Title: input.Title, TargetTopics: []domain.GoalTemplateTarget{{TopicID: topic, TargetScoreBPS: 1}}}
+		invalid := domain.GoalTemplateInput{
+			Title: input.Title,
+			TargetTopics: []domain.GoalTemplateTarget{{
+				TopicID:        topic,
+				TargetScoreBPS: 1,
+			}},
+		}
 		_, _, err := store.PublishGoalTemplate(ctx, program, firstID, actor, 1, invalid)
 		requireGoalError(t, err, apperror.GoalTemplateInvalidGraph)
 	}
@@ -83,7 +98,13 @@ func TestGoalTemplatePublication(t *testing.T) {
 		t.Fatal(changeErr)
 	}
 	for _, topic := range []string{base, target} {
-		invalid := domain.GoalTemplateInput{Title: input.Title, TargetTopics: []domain.GoalTemplateTarget{{TopicID: topic, TargetScoreBPS: 1}}}
+		invalid := domain.GoalTemplateInput{
+			Title: input.Title,
+			TargetTopics: []domain.GoalTemplateTarget{{
+				TopicID:        topic,
+				TargetScoreBPS: 1,
+			}},
+		}
 		_, _, publishErr := store.PublishGoalTemplate(ctx, program, firstID, actor, 3, invalid)
 		requireGoalError(t, publishErr, apperror.GoalTemplateInvalidGraph)
 	}
@@ -111,7 +132,13 @@ func TestGoalTemplateRejectsCycle(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `INSERT INTO topic_prerequisites (topic_id, prerequisite_topic_id) VALUES ($1,$2),($2,$1)`, first, second); err != nil {
 		t.Fatal(err)
 	}
-	input := domain.GoalTemplateInput{Title: "Cycle", TargetTopics: []domain.GoalTemplateTarget{{TopicID: first, TargetScoreBPS: 1}}}
+	input := domain.GoalTemplateInput{
+		Title: "Cycle",
+		TargetTopics: []domain.GoalTemplateTarget{{
+			TopicID:        first,
+			TargetScoreBPS: 1,
+		}},
+	}
 	_, _, err := store.PublishGoalTemplate(t.Context(), program, uuid.NewString(), actor, 1, input)
 	requireGoalError(t, err, apperror.GoalTemplateInvalidGraph)
 }
@@ -124,7 +151,9 @@ func TestGoalTemplateDetectsCatalogChange(t *testing.T) {
 	actor := uuid.NewString()
 	program := goalTestProgram(t, store, actor)
 	topic := goalTestTopic(t, store, actor, goalTestCourse(t, store, actor, program))
-	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{
+		IsoLevel: pgx.RepeatableRead,
+	}, func(tx pgx.Tx) error {
 		if validateErr := validateGoalTemplateGraph(ctx, tx, program, []string{topic}); validateErr != nil {
 			return validateErr
 		}
@@ -151,7 +180,10 @@ func goalTestProgram(t *testing.T, store *Postgres, actor string) string {
 	t.Helper()
 
 	program, err := store.CreateProgram(t.Context(), domain.Program{
-		Name: uuid.NewString(), DegreeLevel: "bachelor", Status: domain.StatusActive, CreatedBy: actor,
+		Name:        uuid.NewString(),
+		DegreeLevel: "bachelor",
+		Status:      domain.StatusActive,
+		CreatedBy:   actor,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +196,11 @@ func goalTestCourse(t *testing.T, store *Postgres, actor, program string) string
 	t.Helper()
 
 	course, err := store.CreateCourse(t.Context(), domain.Course{
-		ProgramID: &program, Name: "Course", Slug: uuid.NewString(), Status: domain.StatusActive, CreatedBy: actor,
+		ProgramID: &program,
+		Name:      "Course",
+		Slug:      uuid.NewString(),
+		Status:    domain.StatusActive,
+		CreatedBy: actor,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -177,7 +213,12 @@ func goalTestTopic(t *testing.T, store *Postgres, actor, course string) string {
 	t.Helper()
 
 	topic, err := store.CreateTopic(t.Context(), domain.Topic{
-		CourseID: &course, Title: "Topic", Slug: uuid.NewString(), Status: domain.StatusActive, Difficulty: "basic", CreatedBy: actor,
+		CourseID:   &course,
+		Title:      "Topic",
+		Slug:       uuid.NewString(),
+		Status:     domain.StatusActive,
+		Difficulty: "basic",
+		CreatedBy:  actor,
 	})
 	if err != nil {
 		t.Fatal(err)

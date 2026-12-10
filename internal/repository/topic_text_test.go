@@ -38,7 +38,11 @@ func TestTopicLongTitleWritesAreAtomic(t *testing.T) {
 		for _, operation := range []string{topicCreateOperation, "publish", topicUpdateOperation} {
 			t.Run(fmt.Sprintf("%t/%s", migrated, operation), func(t *testing.T) {
 				title := topicWideTitle(t)
-				item := domain.Topic{Title: title, Slug: uuid.NewString(), Status: domain.StatusActive}
+				item := domain.Topic{
+					Title:  title,
+					Slug:   uuid.NewString(),
+					Status: domain.StatusActive,
+				}
 				method, path, status := http.MethodPost, "/v1/topics", http.StatusCreated
 				if operation != topicCreateOperation {
 					initial := item
@@ -100,7 +104,10 @@ func TestTopicGeneratedSlugKeepsLongTitle(t *testing.T) {
 	f := newTopicTextFixture(t)
 	handler := topicHandler(t, New(f.pool))
 	title := topicWideTitle(t)
-	body := topicJSON(t, domain.Topic{Title: title, Status: domain.StatusDraft})
+	body := topicJSON(t, domain.Topic{
+		Title:  title,
+		Status: domain.StatusDraft,
+	})
 	created := requireTopic(t, topicRequest(t, handler, cursorActor, "admin", http.MethodPost,
 		"/v1/topics", body, http.StatusCreated))
 	if created.Title != title || created.Slug == "" || len(created.Slug) > 1024 {
@@ -110,13 +117,17 @@ func TestTopicGeneratedSlugKeepsLongTitle(t *testing.T) {
 		t.Fatal(err)
 	}
 	published := requireTopic(t, topicRequest(t, handler, cursorActor, "admin", http.MethodPatch,
-		"/v1/topics/"+created.ID+"/status", topicJSON(t, domain.Topic{Status: domain.StatusActive}), http.StatusOK))
+		"/v1/topics/"+created.ID+"/status", topicJSON(t, domain.Topic{
+			Status: domain.StatusActive,
+		}), http.StatusOK))
 	if published.Title != title || published.Slug != created.Slug {
 		t.Fatal("publishing changed generated slug or title")
 	}
 	updatedTitle := topicWideTitle(t)
 	updated := requireTopic(t, topicRequest(t, handler, cursorActor, "admin", http.MethodPut,
-		"/v1/topics/"+created.ID, topicJSON(t, domain.Topic{Title: updatedTitle}), http.StatusOK))
+		"/v1/topics/"+created.ID, topicJSON(t, domain.Topic{
+			Title: updatedTitle,
+		}), http.StatusOK))
 	if updated.Title != updatedTitle || updated.Slug == created.Slug || len(updated.Slug) > 1024 {
 		t.Fatal("active topic update lost title or generated an unsafe slug")
 	}

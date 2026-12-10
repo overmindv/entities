@@ -54,9 +54,19 @@ func TestChecksNewLogoBeforeWrite(t *testing.T) {
 		err  error
 		code string
 	}{
-		{name: "ready"},
-		{name: "unavailable", err: media.ErrUnavailable, code: apperror.MediaUnavailable},
-		{name: "not ready", err: media.ErrLogoNotReady, code: apperror.UniversityLogoNotReady},
+		{
+			name: "ready",
+		},
+		{
+			name: "unavailable",
+			err:  media.ErrUnavailable,
+			code: apperror.MediaUnavailable,
+		},
+		{
+			name: "not ready",
+			err:  media.ErrLogoNotReady,
+			code: apperror.UniversityLogoNotReady,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -94,7 +104,9 @@ func TestRetainsOrRemovesLogoWhenMediaIsDown(t *testing.T) {
 	current, actor := uuid.NewString(), uuid.NewString()
 	upper := strings.ToUpper(current)
 	store := &universityLogoStore{
-		university: domain.University{LogoFileID: &current},
+		university: domain.University{
+			LogoFileID: &current,
+		},
 	}
 	catalog := NewWithLogoChecker(store, logoCheckerFunc(func(context.Context, string, string) error {
 		t.Error("keeping or removing a logo must not call Media")

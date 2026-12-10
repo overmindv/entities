@@ -142,8 +142,15 @@ func TestTopicTextPages(t *testing.T) {
 	store := New(f.pool)
 	var parentID string
 	for i, title := range []string{"Same title", "Same title", topicWideTitle(t), "100% SQL", "under_score", "АЛГОРИТМ", topicWideTitle(t)} {
-		_, err := store.CreateTopic(t.Context(), domain.Topic{Title: title, Slug: uuid.NewString(),
-			CourseID: stringPointer(cursorCourse), OrderIndex: i % 2, Status: domain.StatusActive, Difficulty: "basic", CreatedBy: cursorActor})
+		_, err := store.CreateTopic(t.Context(), domain.Topic{
+			Title:      title,
+			Slug:       uuid.NewString(),
+			CourseID:   stringPointer(cursorCourse),
+			OrderIndex: i % 2,
+			Status:     domain.StatusActive,
+			Difficulty: "basic",
+			CreatedBy:  cursorActor,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -151,9 +158,15 @@ func TestTopicTextPages(t *testing.T) {
 	if err := f.pool.QueryRow(t.Context(), "SELECT id::text FROM topics ORDER BY id LIMIT 1").Scan(&parentID); err != nil {
 		t.Fatal(err)
 	}
-	child, childErr := store.CreateTopic(t.Context(), domain.Topic{Title: topicWideTitle(t), Slug: uuid.NewString(),
-		CourseID: stringPointer(cursorCourse), ParentTopicID: &parentID, Status: domain.StatusActive,
-		Difficulty: "basic", CreatedBy: cursorActor})
+	child, childErr := store.CreateTopic(t.Context(), domain.Topic{
+		Title:         topicWideTitle(t),
+		Slug:          uuid.NewString(),
+		CourseID:      stringPointer(cursorCourse),
+		ParentTopicID: &parentID,
+		Status:        domain.StatusActive,
+		Difficulty:    "basic",
+		CreatedBy:     cursorActor,
+	})
 	if childErr != nil {
 		t.Fatal(childErr)
 	}
@@ -176,7 +189,10 @@ func TestTopicTextPages(t *testing.T) {
 		rows.Close()
 		for _, keyset := range []bool{false, true} {
 			var actual []string
-			options := domain.ListOptions{Limit: 2, CursorPage: keyset}
+			options := domain.ListOptions{
+				Limit:      2,
+				CursorPage: keyset,
+			}
 			for range 10 {
 				items, loadErr := reader.ListTopics(t.Context(), "", options)
 				if loadErr != nil {
@@ -192,7 +208,11 @@ func TestTopicTextPages(t *testing.T) {
 					actual = append(actual, item.ID)
 				}
 				last := items[len(items)-1]
-				options.After = &domain.CatalogPosition{ID: last.ID, Name: last.Title, OrderIndex: last.OrderIndex}
+				options.After = &domain.CatalogPosition{
+					ID:         last.ID,
+					Name:       last.Title,
+					OrderIndex: last.OrderIndex,
+				}
 				options.Offset += len(items)
 			}
 			if !reflect.DeepEqual(actual, expected) {
@@ -200,12 +220,18 @@ func TestTopicTextPages(t *testing.T) {
 			}
 		}
 		for search, count := range map[string]int{"%": 1, "under_": 1, "'; SELECT pg_sleep(10); --": 0} {
-			items, searchErr := reader.ListTopics(t.Context(), "", domain.ListOptions{Limit: 20, Search: search})
+			items, searchErr := reader.ListTopics(t.Context(), "", domain.ListOptions{
+				Limit:  20,
+				Search: search,
+			})
 			if searchErr != nil || len(items) != count {
 				t.Error("literal search changed", searchErr, search, len(items))
 			}
 		}
-		items, err := reader.ListTopics(context.Background(), "", domain.ListOptions{Limit: 20, Offset: math.MaxInt})
+		items, err := reader.ListTopics(context.Background(), "", domain.ListOptions{
+			Limit:  20,
+			Offset: math.MaxInt,
+		})
 		if err != nil || len(items) != 0 {
 			t.Error("large offset overflowed", err)
 		}
@@ -213,7 +239,10 @@ func TestTopicTextPages(t *testing.T) {
 	topicTextExec(t, f, "UPDATE topics SET status='hidden' WHERE id=$1", parentID)
 	for _, parent := range []string{"", cursorCourse} {
 		for _, keyset := range []bool{false, true} {
-			items, loadErr := store.PublicReads().ListTopics(t.Context(), parent, domain.ListOptions{Limit: 20, CursorPage: keyset})
+			items, loadErr := store.PublicReads().ListTopics(t.Context(), parent, domain.ListOptions{
+				Limit:      20,
+				CursorPage: keyset,
+			})
 			if loadErr != nil || len(items) != 6 {
 				t.Fatal("hidden parent did not hide exactly its long child", loadErr, len(items))
 			}
@@ -226,7 +255,10 @@ func TestTopicTextPages(t *testing.T) {
 	}
 	topicTextExec(t, f, "UPDATE courses SET deleted_at=now() WHERE id=$1", cursorCourse)
 	for _, keyset := range []bool{false, true} {
-		items, loadErr := store.PublicReads().ListTopics(t.Context(), "", domain.ListOptions{Limit: 20, CursorPage: keyset})
+		items, loadErr := store.PublicReads().ListTopics(t.Context(), "", domain.ListOptions{
+			Limit:      20,
+			CursorPage: keyset,
+		})
 		if loadErr != nil || len(items) != 0 {
 			t.Error("deleted course exposed long topics", loadErr)
 		}

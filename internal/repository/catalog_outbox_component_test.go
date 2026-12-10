@@ -40,7 +40,11 @@ func TestCatalogOutboxKafkaRecovery(t *testing.T) {
 	}
 	defer reader.Close()
 	create := kmsg.NewPtrCreateTopicsRequest()
-	create.Topics = []kmsg.CreateTopicsRequestTopic{{Topic: topic, NumPartitions: 1, ReplicationFactor: 1}}
+	create.Topics = []kmsg.CreateTopicsRequestTopic{{
+		Topic:             topic,
+		NumPartitions:     1,
+		ReplicationFactor: 1,
+	}}
 	response, err := create.RequestWith(ctx, reader)
 	if err != nil || len(response.Topics) != 1 || response.Topics[0].ErrorCode != 0 {
 		t.Fatal("could not create test topic:", err)

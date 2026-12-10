@@ -243,7 +243,9 @@ func measureLongParent(b *testing.B, f *cursorFixture, tc sparseCursorCase, stat
 	if explained.Name != after.Name || explained.Custom-after.Custom+explained.Generic-after.Generic != 1 {
 		b.Fatal("long parent EXPLAIN did not use measured statement")
 	}
-	var parsed []struct{ Plan cursorPlan }
+	var parsed []struct {
+		Plan cursorPlan
+	}
 	if err := json.Unmarshal(plan, &parsed); err != nil || len(parsed) != 1 {
 		b.Fatal("invalid long parent plan", err)
 	}

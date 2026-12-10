@@ -36,7 +36,9 @@ func BenchmarkTopicTreeResponse(b *testing.B) {
 					Status:      domain.StatusActive,
 				}
 			}
-			catalog := New(treeBenchmarkStore{topics: topics})
+			catalog := New(treeBenchmarkStore{
+				topics: topics,
+			})
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {

@@ -76,7 +76,9 @@ func TestTopicTreeRepositoryNodeBudget(t *testing.T) {
 		if rows != nil {
 			t.Error("global forest overflow returned rows")
 		}
-		page, err := reader.ListTopics(ctx, course.ID, domain.ListOptions{Limit: 200})
+		page, err := reader.ListTopics(ctx, course.ID, domain.ListOptions{
+			Limit: 200,
+		})
 		if err != nil || len(page) != 200 {
 			t.Errorf("pagination stopped working after tree overflow: %v", err)
 		}
@@ -210,15 +212,46 @@ func TestTopicTreeRepositoryPublicParity(t *testing.T) {
 		ids[i] = uuid.NewString()
 	}
 	items := []domain.Topic{
-		{ID: ids[0], CourseID: &course.ID},
-		{ID: ids[1], CourseID: &course.ID, ParentTopicID: &ids[0]},
-		{ID: ids[2], CourseID: &course.ID, Status: domain.StatusHidden},
-		{ID: ids[3], CourseID: &course.ID, ParentTopicID: &ids[2]},
-		{ID: ids[4]},
-		{ID: ids[5], ParentTopicID: &ids[4]},
-		{ID: ids[6], CourseID: &course.ID, ParentTopicID: &ids[4]},
-		{ID: ids[7], CourseID: &course.ID},
-		{ID: ids[8], CourseID: &course.ID, ParentTopicID: &ids[7]},
+		{
+			ID:       ids[0],
+			CourseID: &course.ID,
+		},
+		{
+			ID:            ids[1],
+			CourseID:      &course.ID,
+			ParentTopicID: &ids[0],
+		},
+		{
+			ID:       ids[2],
+			CourseID: &course.ID,
+			Status:   domain.StatusHidden,
+		},
+		{
+			ID:            ids[3],
+			CourseID:      &course.ID,
+			ParentTopicID: &ids[2],
+		},
+		{
+			ID: ids[4],
+		},
+		{
+			ID:            ids[5],
+			ParentTopicID: &ids[4],
+		},
+		{
+			ID:            ids[6],
+			CourseID:      &course.ID,
+			ParentTopicID: &ids[4],
+		},
+		{
+			ID:       ids[7],
+			CourseID: &course.ID,
+		},
+		{
+			ID:            ids[8],
+			CourseID:      &course.ID,
+			ParentTopicID: &ids[7],
+		},
 	}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -251,7 +284,9 @@ func TestTopicTreeRepositoryPublicParity(t *testing.T) {
 	compare := func() {
 		t.Helper()
 		public := store.PublicReads()
-		want, listErr := public.ListTopics(t.Context(), "", domain.ListOptions{Limit: domain.MaxTopicTreeNodes + 1})
+		want, listErr := public.ListTopics(t.Context(), "", domain.ListOptions{
+			Limit: domain.MaxTopicTreeNodes + 1,
+		})
 		got, treeErr := public.ListTopicTree(t.Context(), "")
 		if listErr != nil || treeErr != nil || len(got) != len(want) {
 			t.Errorf("global tree differs from public view: %d/%d, %v, %v", len(got), len(want), treeErr, listErr)

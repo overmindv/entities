@@ -24,7 +24,9 @@ func (s treeHTTPStore) ListTopicTree(context.Context, string) ([]domain.Topic, e
 }
 
 func (treeHTTPStore) GetCourse(_ context.Context, id string) (domain.Course, error) {
-	return domain.Course{ID: id}, nil
+	return domain.Course{
+		ID: id,
+	}, nil
 }
 
 func TestTopicTreeHTTPRejectsPartialResults(t *testing.T) {
@@ -36,12 +38,27 @@ func TestTopicTreeHTTPRejectsPartialResults(t *testing.T) {
 		status int
 		code   string
 	}{
-		{name: "overflow", topics: make([]domain.Topic, domain.MaxTopicTreeNodes+1), status: http.StatusUnprocessableEntity, code: apperror.TopicTreeLimitExceeded},
-		{name: "orphan", topics: []domain.Topic{{ID: "private-child", ParentTopicID: &private}}, status: http.StatusConflict, code: apperror.InvalidTopicTree},
+		{
+			name:   "overflow",
+			topics: make([]domain.Topic, domain.MaxTopicTreeNodes+1),
+			status: http.StatusUnprocessableEntity,
+			code:   apperror.TopicTreeLimitExceeded,
+		},
+		{
+			name: "orphan",
+			topics: []domain.Topic{{
+				ID:            "private-child",
+				ParentTopicID: &private,
+			}},
+			status: http.StatusConflict,
+			code:   apperror.InvalidTopicTree,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			store := treeHTTPStore{topics: tc.topics}
+			store := treeHTTPStore{
+				topics: tc.topics,
+			}
 			mux := http.NewServeMux()
 			if err := Register(mux, service.New(store), service.New(store), strings.Repeat("a", 32), slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
 				t.Error(err)
@@ -61,8 +78,14 @@ func TestTopicTreeHTTPRejectsPartialResults(t *testing.T) {
 
 func TestTopicTreeBudgetRespectsReadScope(t *testing.T) {
 	t.Parallel()
-	admin := treeHTTPStore{topics: make([]domain.Topic, domain.MaxTopicTreeNodes+1)}
-	public := treeHTTPStore{topics: []domain.Topic{{ID: "public-root"}}}
+	admin := treeHTTPStore{
+		topics: make([]domain.Topic, domain.MaxTopicTreeNodes+1),
+	}
+	public := treeHTTPStore{
+		topics: []domain.Topic{{
+			ID: "public-root",
+		}},
+	}
 	token := strings.Repeat("a", 32)
 	mux := http.NewServeMux()
 	if err := Register(mux, service.New(admin), service.New(public), token, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {

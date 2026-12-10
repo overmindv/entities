@@ -67,7 +67,9 @@ func TestDenseKeysetRareHTTP(t *testing.T) {
 					t.Fatal("HTTP did not execute the expected prepared statement")
 				}
 				plan := searchExplainPrepared(t, f, statement, after)
-				var parsed []struct{ Plan cursorPlan }
+				var parsed []struct {
+					Plan cursorPlan
+				}
 				if err = json.Unmarshal(plan, &parsed); err != nil || len(parsed) != 1 {
 					t.Fatal("invalid HTTP keyset plan", err)
 				}
@@ -85,13 +87,15 @@ func TestDenseKeysetRareHTTP(t *testing.T) {
 				}
 				sql, args := statement.Sql()
 				record, marshalErr := json.Marshal(struct {
-					Table                    string
-					Scope                    string
-					Query                    string
-					Args                     []any
-					Statistics               json.RawMessage
-					Plan                     json.RawMessage
-					Before, After, Explained searchPlanCounts
+					Table      string
+					Scope      string
+					Query      string
+					Args       []any
+					Statistics json.RawMessage
+					Plan       json.RawMessage
+					Before     searchPlanCounts
+					After      searchPlanCounts
+					Explained  searchPlanCounts
 				}{
 					Table:      tc.table,
 					Scope:      scope,
@@ -172,7 +176,11 @@ func TestDenseKeysetCompleteBoundary(t *testing.T) {
 					case earlierOrder:
 						boundary.OrderIndex--
 					}
-					options := domain.ListOptions{Limit: 20, CursorPage: true, After: &boundary}
+					options := domain.ListOptions{
+						Limit:      20,
+						CursorPage: true,
+						After:      &boundary,
+					}
 					expected := denseKeysetLoad(t, f, tc, denseKeysetReference(store, tc, options))
 					actual := denseKeysetLoad(t, f, tc, denseKeysetPage(store, tc, options))
 					if !reflect.DeepEqual(expected, actual) {
@@ -187,7 +195,11 @@ func TestDenseKeysetCompleteBoundary(t *testing.T) {
 			column := pgx.Identifier{tc.keys[len(tc.keys)-2]}.Sanitize()
 			table := pgx.Identifier{tc.table}.Sanitize()
 			topicTextExec(t, f, "UPDATE "+table+" SET "+column+"='Z renamed' WHERE id=$1", anchorID)
-			options := domain.ListOptions{Limit: 20, CursorPage: true, After: &position}
+			options := domain.ListOptions{
+				Limit:      20,
+				CursorPage: true,
+				After:      &position,
+			}
 			expected := denseKeysetLoad(t, f, tc, denseKeysetReference(New(f.pool), tc, options))
 			actual := denseKeysetLoad(t, f, tc, denseKeysetPage(New(f.pool), tc, options))
 			if !reflect.DeepEqual(expected, actual) || !slices.Contains(actual, anchorID) {
@@ -212,9 +224,17 @@ func TestDenseKeysetSQLScope(t *testing.T) {
 					tc.parent = parent
 					for _, name := range []string{"Same name", strings.Repeat("a", 1024), strings.Repeat("a", 1025),
 						strings.Repeat("\u0436", 512), strings.Repeat("\u0436", 513)} {
-						position := domain.CatalogPosition{Name: name, ID: tc.prefix + "000000000050"}
+						position := domain.CatalogPosition{
+							Name: name,
+							ID:   tc.prefix + "000000000050",
+						}
 						for _, after := range []*domain.CatalogPosition{nil, &position} {
-							options := domain.ListOptions{Limit: 20, CursorPage: true, After: after, Search: "literal%_"}
+							options := domain.ListOptions{
+								Limit:      20,
+								CursorPage: true,
+								After:      after,
+								Search:     "literal%_",
+							}
 							query, args := denseKeysetPage(store, tc, options).Sql()
 							old, oldArgs := denseKeysetReference(store, tc, options).Sql()
 							changed := after != nil && parent != "" && len(name) <= 1024
